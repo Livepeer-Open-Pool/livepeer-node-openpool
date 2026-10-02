@@ -127,6 +127,10 @@ export const updateApp = (app: AppId, input: M.AppInput): AskAs<M.App> =>
   signed("PUT", `/admin/apps/${id(app)}`, M.App, { body: wire(M.AppInput, input) })
 export const setAppVersion = (app: AppId, input: M.AppVersionInput): AskAs<M.App> =>
   signed("POST", `/admin/apps/${id(app)}/version`, M.App, { body: wire(M.AppVersionInput, input) })
+export const testFiles: AskAs<M.TestFiles> = signed("GET", "/admin/test-files", M.TestFiles)
+export const testFile = (file: string): AskAs<M.TestFileContent> => signed("GET", `/admin/test-files/${id(file)}`, M.TestFileContent)
+export const uploadTestFile = (upload: M.TestFileUpload): AskAs<M.TestFile> =>
+  signed("POST", "/admin/test-files", M.TestFile, { body: wire(M.TestFileUpload, upload) })
 export const pauseApp = (app: AppId): AskAs<M.App> => signed("POST", `/admin/apps/${id(app)}/pause`, M.App)
 export const resumeApp = (app: AppId): AskAs<M.App> => signed("POST", `/admin/apps/${id(app)}/resume`, M.App)
 

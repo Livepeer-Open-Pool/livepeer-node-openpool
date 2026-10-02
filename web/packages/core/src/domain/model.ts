@@ -421,16 +421,67 @@ export const Container = Schema.Struct({
 })
 export type Container = typeof Container.Type
 
+const text = Schema.optionalWith(Schema.String, { default: () => "" })
+
+/** What a test's request carries: nothing, JSON, text sent as it is, or a form upload. */
+export const TestBodyKind = Schema.Literal("none", "json", "text", "form")
+export type TestBodyKind = typeof TestBodyKind.Type
+
+/** One field of an upload: a text value, or a file named by its id in the region. */
+export const TestPart = Schema.Struct({ name: Schema.String, value: text, file: text })
+export type TestPart = typeof TestPart.Type
+
+/** What a check asks of a value in a JSON answer. */
+export const JsonCheckKind = Schema.Literal("present", "not_empty", "equal")
+export type JsonCheckKind = typeof JsonCheckKind.Type
+
+/** A check on one value of a JSON answer, found by a path such as data[0].embedding. */
+export const JsonCheck = Schema.Struct({ path: Schema.String, is: JsonCheckKind, value: text })
+export type JsonCheck = typeof JsonCheck.Type
+
+/** That the answer is a stream of events that ran to its end. */
+export const StreamCheck = Schema.Struct({ min_events: Schema.Int, last_contains: text })
+export type StreamCheck = typeof StreamCheck.Type
+
 export const AppTest = Schema.Struct({
   method: Schema.String,
   path: Schema.String,
   headers: dictionary,
-  body: Schema.optionalWith(Schema.String, { default: () => "" }),
+  body_kind: Schema.optionalWith(TestBodyKind, { default: () => "none" as const }),
+  body: text,
+  parts: list(TestPart),
   expect_status: Schema.Int,
+  expect_content_type: text,
   expect_contains: list(Schema.String),
+  expect_json: list(JsonCheck),
+  expect_min_bytes: Schema.optionalWith(Schema.Int, { default: () => 0 }),
+  expect_stream: maybe(StreamCheck),
   timeout_ms: Schema.Int,
 })
 export type AppTest = typeof AppTest.Type
+
+/** A file a test can upload: a sample that comes with the pool service, or one the operator uploaded. */
+export const TestFile = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  content_type: Schema.String,
+  size: Schema.Int,
+  sample: Schema.Boolean,
+  about: text,
+  created_at: maybe(Time),
+})
+export type TestFile = typeof TestFile.Type
+
+export const TestFiles = Schema.Struct({ files: list(TestFile), max_bytes: Schema.Int })
+export type TestFiles = typeof TestFiles.Type
+
+/** A file with what is in it, base64-encoded: how a file is carried from one region to another. */
+export const TestFileContent = Schema.Struct({ ...TestFile.fields, data: Schema.String })
+export type TestFileContent = typeof TestFileContent.Type
+
+/** A file to store in a region, base64-encoded. */
+export const TestFileUpload = Schema.Struct({ name: Schema.String, content_type: Schema.String, data: Schema.String })
+export type TestFileUpload = typeof TestFileUpload.Type
 
 const appFields = {
   name: Schema.String,

@@ -16,6 +16,7 @@ describe("wire schemas", () => {
   roundTrips("ApplicationDraft", M.ApplicationDraft)
   roundTrips("Settings", M.Settings)
   roundTrips("AppInput", M.AppInput)
+  roundTrips("AppTest", M.AppTest)
   roundTrips("Earning", M.Earning)
   roundTrips("LeaderboardEntry", M.LeaderboardEntry)
   roundTrips("SiteConfig", M.SiteConfig)
@@ -90,5 +91,71 @@ describe("the pool service's JSON", () => {
   it("refuses what it does not understand instead of guessing", () => {
     expect(Schema.decodeUnknownEither(M.Member)({ id: "mem_1", address: "not an address" })._tag).toBe("Left")
     expect(Schema.decodeUnknownEither(M.Runner)({ runner_id: "r", state: "sleeping" })._tag).toBe("Left")
+  })
+})
+
+describe("an app's test", () => {
+  const read = Schema.decodeUnknownSync(M.AppTest)
+
+  it("reads a test written before uploads existed", () => {
+    const test = read({ method: "GET", path: "/v1/models", expect_status: 200, expect_contains: ["data"], timeout_ms: 5000 })
+    expect(test.body_kind).toBe("none")
+    expect(test.parts).toEqual([])
+    expect(test.expect_json).toEqual([])
+    expect(test.expect_min_bytes).toBe(0)
+    expect(Option.isNone(test.expect_stream)).toBe(true)
+  })
+
+  it("reads an upload and its checks the way the service writes them, and writes them back the same", () => {
+    const wire = {
+      method: "POST", path: "/v1/audio/translations", body_kind: "form",
+      parts: [{ name: "file", file: "sample:speech.wav" }, { name: "model", value: "whisper-1" }],
+      expect_status: 200, expect_content_type: "application/json",
+      expect_json: [{ path: "text", is: "not_empty" }, { path: "language", is: "equal", value: "english" }],
+      expect_stream: { min_events: 2, last_contains: "[DONE]" }, timeout_ms: 60000,
+    }
+    const test = read(wire)
+    expect(test.parts).toEqual([{ name: "file", value: "", file: "sample:speech.wav" }, { name: "model", value: "whisper-1", file: "" }])
+    expect(test.expect_stream).toEqual(Option.some({ min_events: 2, last_contains: "[DONE]" }))
+    expect(Schema.encodeSync(M.AppTest)(test)).toMatchObject({ ...wire, parts: [{ name: "file", file: "sample:speech.wav" }, { name: "model", value: "whisper-1" }] })
+    expect(() => read({ ...wire, body_kind: "xml" })).toThrow()
+    expect(() => read({ ...wire, expect_json: [{ path: "text", is: "matches" }] })).toThrow()
+  })
+
+  it("reads a file with and without what is in it", () => {
+    const files = Schema.decodeUnknownSync(M.TestFiles)({
+      max_bytes: 5242880,
+      files: [
+        { id: "sample:speech.wav", name: "speech.wav", content_type: "audio/wav", size: 119918, sample: true, about: "A spoken sentence" },
+        { id: `sha256:${"ab".repeat(32)}`, name: "hola.mp3", content_type: "audio/mpeg", size: 27, sample: false, created_at: "2026-10-02T12:00:00Z" },
+      ],
+    })
+    expect(files.files.map((file) => file.sample)).toEqual([true, false])
+    expect(files.files[1]?.about).toBe("")
+    const whole = Schema.decodeUnknownSync(M.TestFileContent)({ id: "sample:image.png", name: "image.png", content_type: "image/png", size: 4, sample: true, data: "iVBORw==" })
+    expect(whole.data).toBe("iVBORw==")
+  })
+})
+
+describe("the tests to start from", () => {
+  it("are each a whole test the service takes, under a name of their own", () => {
+    expect(new Set(M.testPresets.map((preset) => preset.id)).size).toBe(M.testPresets.length)
+    for (const preset of M.testPresets) {
+      const wire = Schema.encodeSync(M.AppTest)(preset.test)
+      expect(Schema.decodeUnknownSync(M.AppTest)(wire), preset.id).toEqual(preset.test)
+      expect(preset.test.path.startsWith("/v1/"), preset.id).toBe(true)
+      expect(preset.test.timeout_ms, preset.id).toBeGreaterThan(0)
+      if (preset.test.body_kind === "json") expect(() => JSON.parse(preset.test.body) as unknown, preset.id).not.toThrow()
+    }
+  })
+
+  it("cover what is sent as JSON, what is uploaded, what comes back as sound and what comes back as a stream", () => {
+    const by = (id: string) => M.testPresets.find((preset) => preset.id === id)?.test
+    expect(by("models")).toMatchObject({ method: "GET", body_kind: "none" })
+    expect(by("translation")?.parts).toEqual([{ name: "file", value: "", file: M.sampleSpeech }, { name: "model", value: "MODEL", file: "" }])
+    expect(by("image-edit")?.parts[0]).toEqual({ name: "image", value: "", file: M.sampleImage })
+    expect(by("speech")).toMatchObject({ expect_content_type: "audio/", expect_min_bytes: 1000, expect_json: [] })
+    expect(by("chat-stream")?.expect_stream).toEqual(Option.some({ min_events: 2, last_contains: "[DONE]" }))
+    expect(by("embeddings")?.expect_json).toEqual([{ path: "data[0].embedding", is: "not_empty", value: "" }])
   })
 })

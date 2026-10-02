@@ -46,6 +46,11 @@ test.describe("pictures of the sites", () => {
     await page.getByRole("link", { name: "vllm/qwen2.5-7b-instruct" }).first().click()
     await page.waitForTimeout(1000)
     await page.screenshot({ path: `${dir}/admin-app.png`, fullPage: true })
+    // The test, started from the one that uploads a file.
+    await page.getByRole("combobox", { name: /^Start from/ }).selectOption({ label: "Translation of speech" })
+    await page.getByRole("button", { name: "Use this test" }).click()
+    await page.getByRole("checkbox", { name: "The answer is a stream of events" }).check()
+    await page.locator("app-test-editor").screenshot({ path: `${dir}/admin-app-test.png` })
   })
 
   test("public pages", async ({ page, pool }) => {

@@ -124,13 +124,47 @@ test.describe("the admin site", () => {
     await page.getByRole("textbox", { name: /^Image/ }).fill("ubuntu:latest")
     await page.getByRole("textbox", { name: /^Arguments/ }).fill("--model\nlarge-v3")
     await page.getByRole("textbox", { name: /^Environment/ }).fill("HF_HOME=/cache")
-    await page.getByRole("textbox", { name: /^Path/ }).fill("/health")
+
+    // The test starts from the one for speech translation: an upload of a sound file, checked by a value in the JSON that comes back.
+    await page.getByRole("combobox", { name: /^Start from/ }).selectOption({ label: "Translation of speech" })
+    await page.getByRole("button", { name: "Use this test" }).click()
+    await expect(page.getByRole("textbox", { name: /^Path/ })).toHaveValue("/v1/audio/translations")
+    await expect(page.getByRole("combobox", { name: /^It sends/ })).toHaveValue("form")
+    const fields = page.getByRole("group", { name: "Fields of the upload" }).getByRole("listitem")
+    await expect(fields).toHaveCount(2)
+    await expect(fields.nth(0).getByRole("combobox", { name: /^File/ })).toHaveValue("sample:speech.wav")
+    // The operator's own clip replaces the sample: it is stored in the region and the field names it.
+    await fields.nth(0).locator('input[type="file"]').setInputFiles({ name: "hola.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("ID3 hola, a clip in Spanish") })
+    await expect(fields.nth(0).getByRole("combobox", { name: /^File/ })).toHaveValue(/^sha256:[0-9a-f]{64}$/)
+    await expect(fields.nth(0).getByRole("combobox", { name: /^File/ })).toContainText("hola.mp3")
+    await fields.nth(1).getByRole("textbox", { name: "Value" }).fill("large-v3")
+    const checks = page.getByRole("group", { name: "Values in the answer's JSON" })
+    await expect(checks.getByRole("textbox", { name: "Value at" })).toHaveValue("text")
+    await checks.getByRole("button", { name: "Add a JSON check" }).click()
+    await checks.getByRole("textbox", { name: "Value at" }).nth(1).fill("language")
+    await checks.getByRole("combobox", { name: /^It/ }).nth(1).selectOption("equal")
+    await checks.getByRole("textbox", { name: "What it equals" }).fill("english")
+
     await page.getByRole("button", { name: "Create app" }).click()
     // The service refuses an image that is not pinned, and says why.
     await expect(page.getByRole("alert")).toContainText("container image must be pinned by digest")
     await page.getByRole("textbox", { name: /^Image/ }).fill(`ghcr.io/speaches-ai/speaches@sha256:${"c3".repeat(32)}`)
     await page.getByRole("button", { name: "Create app" }).click()
     await expect(page.getByRole("heading", { level: 1, name: "whisper/large-v3" })).toBeVisible()
+    interface SavedTest { body_kind: string; parts: Array<{ name: string; value?: string; file?: string }>; expect_json: Array<{ path: string; is: string; value?: string }>; expect_content_type: string }
+    const saved = async (region: typeof pool.euWest): Promise<SavedTest> => {
+      const { apps } = await region.call<{ apps: Array<{ name: string; test: SavedTest }> }>("GET", "/admin/apps", pool.operator.token)
+      return apps.find((app) => app.name === "whisper/large-v3")!.test
+    }
+    const test = await saved(pool.euWest)
+    expect(test.body_kind).toBe("form")
+    expect(test.parts[0]).toMatchObject({ name: "file", file: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) })
+    expect(test.parts[1]).toEqual({ name: "model", value: "large-v3" })
+    expect(test.expect_json).toEqual([{ path: "text", is: "not_empty" }, { path: "language", is: "equal", value: "english" }])
+    expect(test.expect_content_type).toBe("application/json")
+    // What was saved is what the form shows when it is opened again.
+    await expect(page.getByRole("group", { name: "Fields of the upload" }).getByRole("combobox", { name: /^File/ })).toHaveValue(test.parts[0]!.file!)
+    await expect(page.getByRole("group", { name: "Fields of the upload" }).getByRole("textbox", { name: "Value" })).toHaveValue("large-v3")
 
     // A new version is its name and its container together.
     const release = page.locator("form").filter({ has: page.getByRole("heading", { name: "Release a new version" }) })
@@ -157,9 +191,17 @@ test.describe("the admin site", () => {
     await expect(page.getByRole("checkbox", { name: /RTX 3090/ })).toBeChecked()
     await expect(page.getByRole("checkbox", { name: /RTX 4090/ })).not.toBeChecked()
     await expect(page.getByRole("textbox", { name: /^Arguments/ })).toHaveValue("--model\nlarge-v3")
+    // The test came along. Its clip is not in US East yet, and is carried there when the app is saved.
+    const clip = test.parts[0]!.file!
+    const filesIn = async (region: typeof pool.usEast) =>
+      (await region.call<{ files: Array<{ id: string; name: string }> }>("GET", "/admin/test-files", pool.operator.token)).files
+    expect((await filesIn(pool.usEast)).map((file) => file.id)).not.toContain(clip)
+    await expect(page.getByRole("group", { name: "Fields of the upload" }).getByRole("combobox", { name: /^File/ })).toHaveValue(clip)
     await page.getByRole("button", { name: "Create app" }).click()
     await expect(page.getByRole("heading", { level: 1, name: "whisper/large-v3" })).toBeVisible()
     await expect(page).toHaveURL(/\/apps\/us-east\/app_/)
+    expect(await filesIn(pool.usEast)).toContainEqual(expect.objectContaining({ id: clip, name: "hola.mp3" }))
+    expect((await saved(pool.usEast)).parts).toEqual(test.parts)
   })
 
   test("tests, suspends, releases and evicts a runner", async ({ page, pool }) => {

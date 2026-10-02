@@ -1,5 +1,7 @@
 import { TaskStatus } from "@lit/task"
 import { Api, type App, AppInput, AppVersionInput, type Container, type Gpu, parseInput } from "@openpool/core"
+import "../test-editor.js"
+import { noTest } from "../test-editor.js"
 import { actionStatus, formatMemory, navigate, renderQuery, SitePage } from "@openpool/ui"
 import { Effect, Option } from "effect"
 import { css, html, nothing } from "lit"
@@ -11,7 +13,7 @@ interface Loaded {
   /** The app being edited; none when a new one is being made. */
   readonly existing: Option.Option<App>
   /** What a new app's form starts from: an app of another region, with that region's GPU models by name. */
-  readonly template: Option.Option<{ readonly app: App; readonly gpuNames: ReadonlyArray<string> }>
+  readonly template: Option.Option<{ readonly app: App; readonly region: string; readonly gpuNames: ReadonlyArray<string> }>
 }
 
 const find = (region: string, id: string) =>
@@ -34,18 +36,38 @@ const load = (region: string, id: string, from: string) =>
       existing: Option.none(),
       template: Option.map(source, (app) => ({
         app,
+        region: fromRegion,
         gpuNames: sourceGpus.filter((gpu) => app.eligible_gpus.includes(gpu.id)).map((gpu) => gpu.name),
       })),
     } satisfies Loaded
   })
 
-const save = (region: string, existing: Option.Option<App>, input: unknown) =>
-  Effect.flatMap(parseInput(AppInput, "The app")(input), (app) =>
-    inRegion(
+/**
+ * Brings the files an app's test uploads from the region the app was copied
+ * from. A file has the same id in every region, so the test names it as it is.
+ */
+const carryFiles = (region: string, from: string, app: AppInput) =>
+  Effect.gen(function* () {
+    const wanted = app.test.parts.map((part) => part.file).filter((file) => file.startsWith("sha256:"))
+    if (wanted.length === 0) return
+    const { files } = yield* inRegion(region, Api.testFiles)
+    const missing = [...new Set(wanted)].filter((id) => !files.some((file) => file.id === id))
+    yield* Effect.forEach(missing, (id) =>
+      Effect.flatMap(inRegion(from, Api.testFile(id)), (file) =>
+        inRegion(region, Api.uploadTestFile({ name: file.name, content_type: file.content_type, data: file.data })),
+      ),
+    )
+  })
+
+const save = (region: string, existing: Option.Option<App>, from: Option.Option<string>, input: unknown) =>
+  Effect.gen(function* () {
+    const app = yield* parseInput(AppInput, "The app")(input)
+    yield* Option.match(from, { onNone: () => Effect.void, onSome: (source) => carryFiles(region, source, app) })
+    return yield* inRegion(
       region,
       Option.match(existing, { onNone: () => Api.createApp(app), onSome: (current) => Api.updateApp(current.id, app) }),
-    ),
-  )
+    )
+  })
 
 const release = (region: string, app: App, input: unknown) =>
   Effect.flatMap(parseInput(AppVersionInput, "The version")(input), (version) => inRegion(region, Api.setAppVersion(app.id, version)))
@@ -111,7 +133,7 @@ export class AppPage extends SitePage {
         onSome: (app) => app.eligible_gpus.includes(gpu.id),
         onNone: () => Option.match(template, { onNone: () => false, onSome: (t) => t.gpuNames.includes(gpu.name) }),
       })
-    const test = value("test", { method: "GET", path: "", headers: {}, body: "", expect_status: 200, expect_contains: [], timeout_ms: 10000 })
+    const test = value("test", noTest)
     const price = value("price", { price: "", unit: "hour" })
     const isNew = Option.isNone(existing)
     return html`
@@ -121,7 +143,7 @@ export class AppPage extends SitePage {
         ${this.saved ? html`<p class="notice good" role="status">Saved.</p>` : nothing}
       </header>
 
-      <form @submit=${(event: SubmitEvent) => this.#submit(event, existing, gpus)}>
+      <form @submit=${(event: SubmitEvent) => this.#submit(event, existing, Option.map(template, (t) => t.region), gpus)}>
         <fieldset>
           <legend>What customers ask for</legend>
           <div class="fields">
@@ -202,42 +224,7 @@ export class AppPage extends SitePage {
 
         <fieldset>
           <legend>Test</legend>
-          <p class="hint">
-            The pool sends this request to each runner through the orchestrator, as a customer would. A runner serves customers
-            only after it passes. Leave the path empty for no test: such an app's runners wait for you to activate them by hand.
-          </p>
-          <div class="fields">
-            <label>
-              Method
-              <select name="test_method">
-                ${["GET", "POST"].map((method) => html`<option ?selected=${test.method === method}>${method}</option>`)}
-              </select>
-            </label>
-            <label>
-              Path
-              <input class="code" name="test_path" .value=${test.path} placeholder="/v1/models" />
-            </label>
-            <label>
-              Expected status
-              <input type="number" name="test_status" min="100" max="599" .value=${String(test.expect_status)} />
-            </label>
-            <label>
-              Time limit in milliseconds
-              <input type="number" name="test_timeout" min="100" .value=${String(test.timeout_ms)} />
-            </label>
-          </div>
-          <label>
-            Headers <span class="hint">one per line, as Name: value</span>
-            <textarea class="code" name="test_headers">${Object.entries(test.headers).map(([k, v]) => `${k}: ${v}`).join("\n")}</textarea>
-          </label>
-          <label>
-            Body
-            <textarea class="code" name="test_body">${test.body}</textarea>
-          </label>
-          <label>
-            The answer must contain <span class="hint">one text per line</span>
-            <textarea class="code" name="test_contains">${test.expect_contains.join("\n")}</textarea>
-          </label>
+          <app-test-editor region=${this.region} .test=${test.path === "" ? noTest : test}></app-test-editor>
         </fieldset>
 
         <p><button type="submit" class="primary" ?disabled=${this.#save.status === TaskStatus.PENDING}>${isNew ? "Create app" : "Save changes"}</button></p>
@@ -316,7 +303,7 @@ export class AppPage extends SitePage {
     `
   }
 
-  #submit(event: SubmitEvent, existing: Option.Option<App>, gpus: ReadonlyArray<Gpu>): void {
+  #submit(event: SubmitEvent, existing: Option.Option<App>, from: Option.Option<string>, gpus: ReadonlyArray<Gpu>): void {
     event.preventDefault()
     const data = new FormData(event.target as HTMLFormElement)
     this.saved = false
@@ -329,19 +316,11 @@ export class AppPage extends SitePage {
       eligible_gpus: gpus.filter((gpu) => data.has(`gpu:${gpu.id}`)).map((gpu) => gpu.id),
       default_capacity: count(data, "default_capacity"),
       max_capacity: count(data, "max_capacity"),
-      test: {
-        method: field(data, "test_method"),
-        path: field(data, "test_path"),
-        headers: pairs(data.get("test_headers"), ":"),
-        body: String(data.get("test_body") ?? ""),
-        expect_status: count(data, "test_status"),
-        expect_contains: lines(data.get("test_contains")),
-        timeout_ms: count(data, "test_timeout"),
-      },
+      test: this.renderRoot.querySelector("app-test-editor")?.value(),
       discovery: field(data, "discovery"),
       description: field(data, "description"),
     }
-    void this.#save.run([this.region, existing, input])
+    void this.#save.run([this.region, existing, from, input])
   }
 
   #submitVersion(event: SubmitEvent, app: App): void {
