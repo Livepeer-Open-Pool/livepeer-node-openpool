@@ -37,7 +37,7 @@ export const connectPage: Route = {
 
       <section aria-labelledby="steps">
         <h2 id="steps">The steps</h2>
-        <ol class="steps">
+        <ol class="steps rows">
           <li>
             <h3>Apply, and wait for approval</h3>
             <p>

@@ -152,6 +152,14 @@
   ol.steps > li > * { min-inline-size: 0; }
   ol.steps > li p { font-size: var(--step--1); color: var(--text-muted); }
 
+  /* Steps with too much in them to sit side by side: one under the other, each with its number beside it. */
+  ol.steps.rows { grid-template-columns: minmax(0, 1fr); gap: var(--space); }
+  ol.steps.rows > li { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space); row-gap: var(--space-s); padding: var(--space-l) var(--space); }
+  ol.steps.rows > li::before { font-size: var(--step-1); line-height: 1.12; }
+  ol.steps.rows > li > * { grid-column: 2; }
+  ol.steps.rows > li:last-child { background: none; border-color: var(--border); }
+  ol.steps.rows > li p { font-size: inherit; color: inherit; }
+
   dl.needs, dl.glossary { display: grid; gap: var(--space); grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); }
   dl.glossary { grid-template-columns: 1fr; }
   dl.needs dt, dl.glossary dt { font-weight: 650; }
