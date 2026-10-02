@@ -166,6 +166,7 @@ Deployment settings come from a config file or environment. Pool policy lives in
 | `settings` | pool policy |
 | `gpus` | supported GPU models: name, memory, whether still accepted |
 | `apps` | name, mode, price, required version and the previous one with its deadline, container definition, eligible GPUs, default and maximum capacity, test, discovery text, whether offered |
+| `test_files` | files the operator uploaded for apps' tests to send, by the hash of their content |
 | `terms` | each published version of the global terms and of this region's terms, its text and hash |
 | `applications` | address, display name, machines, global and regional terms versions, signature, status, reason |
 | `members` | address, display name, status (active, banned, left), reason |
@@ -297,7 +298,13 @@ What it does not give: proof. A member owns the machine and can replace an image
 
 ### Tests, promotion and suspension
 
-A test is: a request (method, path, headers, body), what a good answer looks like (status, and text or JSON values the body must contain), and a time limit. For a persistent app the test opens a session first, sends the request to the session, and stops the session. Video itself is not checked in this version.
+A test is a request, what a good answer to it looks like, and a time limit.
+
+- **The request** is a method, a path, headers, and one of four bodies: none, JSON, text sent as it is, or a form upload (`multipart/form-data`) whose fields are each a text or a file.
+- **A file** a test uploads is stored in the region. Two samples come with the pool service (a spoken sentence, a small picture); the operator uploads others, up to 5 MB each. A file's id is the hash of its content, so the same file has the same id in every region and a test copied to another region still names it. An uploaded file no test names is removed after a day.
+- **A good answer** has the expected status, and optionally: a content type that starts with a given text; a least size in bytes; texts its body contains; values in its JSON that are present, not empty, or equal to something, named by a path such as `data[0].embedding`; and, for a stream of server-sent events, a least number of events and a text its last event contains, such as `[DONE]`. An answer is read to its end, so a stream that never finishes fails on the time limit.
+
+These shapes cover what an OpenAI-compatible server offers over plain HTTP: chat, responses, embeddings, image generation, speech, transcription, translation and image edits. A WebSocket (realtime) and a job that takes several calls (a batch, a video generation that is polled) cannot be tested this way; give such an app a test of something simple it also serves. For a persistent app the test opens a session first, sends the request to the session, and stops the session. Video itself is not checked in this version.
 
 Tests run through the orchestrator's probe: an unpaid session on one named runner that the runner cannot tell from paid work.
 
@@ -407,7 +414,7 @@ Per region, under `/v1`. JSON throughout. Errors are `{"error": "<text>"}` with 
 | Member | wallet session | `POST /applications/message`, `POST /applications`, `GET /me`, `GET /me/machines`, `POST /me/machines`, `DELETE /me/machines/{id}`, `POST /me/machines/{id}/credential`, `DELETE /me/machines/{id}/credential`, `GET /me/runners`, `GET /me/tests`, `GET /me/earnings`, `GET /me/payouts` |
 | Admin: people | admin session | `GET /admin/applications`, `POST /admin/applications/{id}/approve`, `POST /admin/applications/{id}/reject`, `GET /admin/members`, `GET /admin/members/{id}`, `POST /admin/members/{id}/ban`, `POST /admin/members/{id}/unban` |
 | Admin: machines | admin session | `GET /admin/machines`, `POST /admin/machines/{id}/approve`, `PUT /admin/machines/{id}/assignments`, `GET /admin/demand` |
-| Admin: catalog | admin session | `GET/POST/PUT /admin/gpus`, `GET/POST/PUT /admin/apps`, `POST /admin/apps/{id}/version`, `POST /admin/apps/{id}/pause`, `GET/POST /admin/terms` |
+| Admin: catalog | admin session | `GET/POST/PUT /admin/gpus`, `GET/POST/PUT /admin/apps`, `POST /admin/apps/{id}/version`, `POST /admin/apps/{id}/pause`, `GET/POST /admin/test-files`, `GET /admin/test-files/{id}`, `GET/POST /admin/terms` |
 | Admin: runners | admin session | `GET /admin/runners`, `POST /admin/runners/{id}/state` (also a hold), `POST /admin/runners/{id}/hold`, `POST /admin/runners/{id}/evict`, `POST /admin/runners/{id}/test`, `GET /admin/tests` |
 | Admin: money | admin session | `GET /admin/batches`, `GET /admin/batches/{id}`, `PUT /admin/batches/{id}/items/{member}`, `POST /admin/batches/{id}/approve`, `POST /admin/batches/{id}/retry`, `GET /admin/wallet` |
 | Admin: pool | admin session | `GET/PUT /admin/settings`, `GET /admin/audit`, `GET /admin/status` |

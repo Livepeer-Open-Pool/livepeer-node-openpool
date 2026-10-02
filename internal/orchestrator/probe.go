@@ -1,12 +1,16 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"time"
@@ -19,8 +23,13 @@ import (
 // reaches the runner, which therefore cannot tell a test from paid work.
 const probeHeader = "Livepeer-Probe-Secret"
 
-// maxProbeBody is how much of an answer a test reads to check it.
-const maxProbeBody = 1 << 20
+// maxProbeBody is how much of an answer a test keeps to check: enough for
+// a generated image inside JSON. A longer answer is read to its end and
+// counted, and its last maxProbeTail bytes are kept as well.
+const (
+	maxProbeBody = 16 << 20
+	maxProbeTail = 64 << 10
+)
 
 // Prober runs an app's test against a runner through the orchestrator's
 // public port.
@@ -73,18 +82,25 @@ func (p *Prober) Probe(ctx context.Context, runner core.OrchRunner, test core.Te
 	if err != nil {
 		return failed("the test path is not usable: %v", err)
 	}
+	body, contentType, err := requestBody(test)
+	if err != nil {
+		return failed("the test request is not usable: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	var body io.Reader
-	if test.Body != "" {
-		body = strings.NewReader(test.Body)
-	}
 	req, err := http.NewRequestWithContext(ctx, test.Method, target.String(), body)
 	if err != nil {
 		return failed("the test request is not usable: %v", err)
 	}
 	for name, value := range test.Headers {
 		req.Header.Set(name, value)
+	}
+	switch {
+	case test.Kind() == core.BodyForm:
+		// The form's own type names the boundary between its fields.
+		req.Header.Set("Content-Type", contentType)
+	case contentType != "" && req.Header.Get("Content-Type") == "":
+		req.Header.Set("Content-Type", contentType)
 	}
 	if sendSecret {
 		req.Header.Set(probeHeader, p.secret)
@@ -99,7 +115,7 @@ func (p *Prober) Probe(ctx context.Context, runner core.OrchRunner, test core.Te
 		return core.TestOutcome{LatencyMs: time.Since(started).Milliseconds(), Detail: fmt.Sprintf("request failed: %v", err)}
 	}
 	defer res.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(res.Body, maxProbeBody))
+	answer, err := readAnswer(res)
 	outcome := core.TestOutcome{LatencyMs: time.Since(started).Milliseconds()}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
@@ -109,18 +125,75 @@ func (p *Prober) Probe(ctx context.Context, runner core.OrchRunner, test core.Te
 		}
 		return outcome
 	}
-	if res.StatusCode != test.ExpectStatus {
-		outcome.Detail = fmt.Sprintf("answered %d, expected %d: %s", res.StatusCode, test.ExpectStatus, excerpt(answer))
-		return outcome
+	outcome.Detail = test.Check(answer)
+	outcome.OK = outcome.Detail == ""
+	return outcome
+}
+
+// requestBody is what the test sends, and the type it sends it as.
+func requestBody(test core.Test) (io.Reader, string, error) {
+	switch test.Kind() {
+	case core.BodyJSON:
+		return strings.NewReader(test.Body), "application/json", nil
+	case core.BodyText:
+		return strings.NewReader(test.Body), "", nil
+	case core.BodyForm:
+		var form bytes.Buffer
+		writer := multipart.NewWriter(&form)
+		for _, part := range test.Parts {
+			if part.File == "" {
+				if err := writer.WriteField(part.Name, part.Value); err != nil {
+					return nil, "", err
+				}
+				continue
+			}
+			if part.Content == nil {
+				return nil, "", fmt.Errorf("the file of upload field %q was not read", part.Name)
+			}
+			header := textproto.MIMEHeader{}
+			header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": part.Name, "filename": part.Content.Name}))
+			header.Set("Content-Type", part.Content.ContentType)
+			file, err := writer.CreatePart(header)
+			if err != nil {
+				return nil, "", err
+			}
+			if _, err := file.Write(part.Content.Data); err != nil {
+				return nil, "", err
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return nil, "", err
+		}
+		return &form, writer.FormDataContentType(), nil
+	default:
+		return nil, "", nil
 	}
-	for _, want := range test.ExpectContains {
-		if !strings.Contains(string(answer), want) {
-			outcome.Detail = fmt.Sprintf("answer does not contain %q: %s", want, excerpt(answer))
-			return outcome
+}
+
+// readAnswer reads an answer to its end. It keeps the start, up to
+// maxProbeBody, and for a longer answer the end as well.
+func readAnswer(res *http.Response) (core.TestAnswer, error) {
+	answer := core.TestAnswer{Status: res.StatusCode, ContentType: res.Header.Get("Content-Type")}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxProbeBody))
+	answer.Body, answer.Size = body, int64(len(body))
+	if err != nil || len(body) < maxProbeBody {
+		return answer, err
+	}
+	chunk := make([]byte, 32<<10)
+	for {
+		n, err := res.Body.Read(chunk)
+		answer.Size += int64(n)
+		answer.Tail = append(answer.Tail, chunk[:n]...)
+		if len(answer.Tail) > maxProbeTail {
+			answer.Tail = answer.Tail[len(answer.Tail)-maxProbeTail:]
+		}
+		if err == io.EOF {
+			return answer, nil
+		}
+		if err != nil {
+			return answer, err
 		}
 	}
-	outcome.OK = true
-	return outcome
 }
 
 // excerpt is the start of an answer, for a failure's detail.

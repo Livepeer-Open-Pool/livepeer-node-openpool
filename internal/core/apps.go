@@ -47,16 +47,31 @@ type Container struct {
 	CachePath string `json:"cache_path,omitempty"`
 }
 
-// Test is the operator's check that a runner really serves its app.
+// Test is the operator's check that a runner really serves its app: a
+// request, and what a good answer to it looks like.
 type Test struct {
 	Method  string            `json:"method"`
 	Path    string            `json:"path"`
 	Headers map[string]string `json:"headers,omitempty"`
-	Body    string            `json:"body,omitempty"`
+	// BodyKind is what the request carries: none, json, text or form.
+	BodyKind string `json:"body_kind,omitempty"`
+	// Body is the request's body when it is json or text.
+	Body string `json:"body,omitempty"`
+	// Parts are the fields of the request when it is a form: an upload.
+	Parts []TestPart `json:"parts,omitempty"`
 	// ExpectStatus is the status a good answer has.
 	ExpectStatus int `json:"expect_status"`
+	// ExpectContentType is what a good answer's type starts with, such as
+	// audio/ or application/json; empty asks nothing of it.
+	ExpectContentType string `json:"expect_content_type,omitempty"`
 	// ExpectContains are strings a good answer's body contains.
 	ExpectContains []string `json:"expect_contains,omitempty"`
+	// ExpectJSON are checks on values in a good answer's JSON.
+	ExpectJSON []JSONCheck `json:"expect_json,omitempty"`
+	// ExpectMinBytes is the least a good answer's body is long.
+	ExpectMinBytes int64 `json:"expect_min_bytes,omitempty"`
+	// ExpectStream asks that the answer is a stream of events that ended.
+	ExpectStream *StreamCheck `json:"expect_stream,omitempty"`
 	// TimeoutMs is how long a good answer may take.
 	TimeoutMs int `json:"timeout_ms"`
 }
@@ -179,23 +194,8 @@ func (s *Service) validateApp(ctx context.Context, in AppInput) (AppInput, error
 		}
 	}
 
-	if in.Test.Defined() {
-		t := &in.Test
-		t.Method = strings.ToUpper(strings.TrimSpace(t.Method))
-		if t.Method == "" {
-			t.Method = "GET"
-		}
-		if !strings.HasPrefix(t.Path, "/") {
-			return in, invalidf("test path must start with /")
-		}
-		if t.ExpectStatus < 100 || t.ExpectStatus > 599 {
-			return in, invalidf("test must expect an HTTP status between 100 and 599")
-		}
-		if t.TimeoutMs <= 0 {
-			return in, invalidf("test time limit must be positive")
-		}
-	} else {
-		in.Test = Test{}
+	if in.Test, err = s.validateTest(ctx, in.Test); err != nil {
+		return in, err
 	}
 	return in, nil
 }
@@ -223,6 +223,9 @@ func scanApp(row rowScanner) (*App, error) {
 	}
 	if err := json.Unmarshal([]byte(test), &a.Test); err != nil {
 		return nil, err
+	}
+	if a.Test.Defined() {
+		a.Test.BodyKind = a.Test.Kind()
 	}
 	a.PreviousVersionDeadline = optionalTime(deadline)
 	a.CreatedAt, a.UpdatedAt = fromMs(created), fromMs(updated)

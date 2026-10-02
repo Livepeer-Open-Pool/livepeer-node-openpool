@@ -284,6 +284,7 @@ type Prober struct {
 	// Outcomes is the result for each runner id; a runner not listed passes.
 	Outcomes map[string]core.TestOutcome
 	Probed   []string
+	tests    []core.Test
 }
 
 // Probe returns the runner's outcome.
@@ -291,10 +292,21 @@ func (p *Prober) Probe(ctx context.Context, runner core.OrchRunner, test core.Te
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.Probed = append(p.Probed, runner.RunnerID)
+	p.tests = append(p.tests, test)
 	if outcome, ok := p.Outcomes[runner.RunnerID]; ok {
 		return outcome
 	}
 	return core.TestOutcome{OK: true, LatencyMs: 120}
+}
+
+// Last is the test of the latest probe, as it was handed over to be sent.
+func (p *Prober) Last() core.Test {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.tests) == 0 {
+		return core.Test{}
+	}
+	return p.tests[len(p.tests)-1]
 }
 
 // Fail makes the runner fail its tests with the detail; Pass makes it pass again.

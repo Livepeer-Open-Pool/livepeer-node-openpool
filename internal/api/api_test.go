@@ -669,3 +669,67 @@ not json
 	// The repeated event is accepted and counted once in the books.
 	require.Equal(t, map[string]int{"applied": 3, "malformed": 1}, result)
 }
+
+func TestTheOperatorUploadsAFileForAnAppsTestAndCarriesItToAnotherRegion(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signInAdmin()
+
+	var listed struct {
+		Files    []core.TestFile `json:"files"`
+		MaxBytes int             `json:"max_bytes"`
+	}
+	e.ok(http.StatusOK, "GET", "/v1/admin/test-files", admin, nil, &listed)
+	require.Equal(t, core.MaxTestFileBytes, listed.MaxBytes)
+	require.Len(t, listed.Files, 2)
+	require.True(t, listed.Files[0].Sample)
+
+	// The file travels inside JSON, base64-encoded, as []byte does by itself.
+	clip := []byte("ID3\x04\x00 a short clip in Spanish")
+	upload := map[string]any{"name": "spanish.mp3", "content_type": "audio/mpeg", "data": clip}
+	var file core.TestFile
+	e.ok(http.StatusCreated, "POST", "/v1/admin/test-files", admin, upload, &file)
+	require.Equal(t, "spanish.mp3", file.Name)
+	require.EqualValues(t, len(clip), file.Size)
+
+	var fetched core.TestFileContent
+	e.ok(http.StatusOK, "GET", "/v1/admin/test-files/"+file.ID, admin, nil, &fetched)
+	require.Equal(t, clip, fetched.Data)
+	var sample core.TestFileContent
+	e.ok(http.StatusOK, "GET", "/v1/admin/test-files/sample:speech.wav", admin, nil, &sample)
+	require.Equal(t, "RIFF", string(sample.Data[:4]))
+
+	// Another region, given the same file, knows it by the same id: a test copied there still names it.
+	other := newEnv(t)
+	otherAdmin := other.signInAdmin()
+	var carried core.TestFile
+	other.ok(http.StatusCreated, "POST", "/v1/admin/test-files", otherAdmin, map[string]any{"name": fetched.Name, "content_type": fetched.ContentType, "data": fetched.Data}, &carried)
+	require.Equal(t, file.ID, carried.ID)
+
+	translate := core.AppInput{
+		Name: "whisper/large-v3", Mode: core.ModeSingleShot, Price: core.Price{Amount: "0.20", Unit: "hour"}, RequiredVersion: "1.0.0",
+		Container:       core.Container{Image: testkit.PinnedImage, Port: 8000, HealthPath: "/health"},
+		DefaultCapacity: 1, MaxCapacity: 2,
+		Test: core.Test{
+			Method: "POST", Path: "/v1/audio/translations", BodyKind: core.BodyForm, ExpectStatus: 200, TimeoutMs: 30000,
+			Parts:             []core.TestPart{{Name: "file", File: file.ID}, {Name: "model", Value: "whisper-1"}},
+			ExpectContentType: "application/json", ExpectJSON: []core.JSONCheck{{Path: "text", Is: core.JSONNotEmpty}},
+		},
+	}
+	var app core.App
+	e.ok(http.StatusCreated, "POST", "/v1/admin/apps", admin, translate, &app)
+	require.Equal(t, translate.Test.Parts, app.Test.Parts)
+	require.Equal(t, translate.Test.ExpectJSON, app.Test.ExpectJSON)
+
+	// A region that was never given the file refuses the test that names it.
+	third := newEnv(t)
+	message := third.refused(http.StatusBadRequest, "POST", "/v1/admin/apps", third.signInAdmin(), translate)
+	require.Contains(t, message, `upload field "file" names a file this region does not have`)
+
+	// Files are the operator's: a member cannot read or add them, and nobody without a session can.
+	member := e.signInWallet(testkit.NewWallet(t))
+	e.refused(http.StatusUnauthorized, "GET", "/v1/admin/test-files", member, nil)
+	e.refused(http.StatusUnauthorized, "POST", "/v1/admin/test-files", "", upload)
+	e.refused(http.StatusNotFound, "GET", "/v1/admin/test-files/sha256:"+strings.Repeat("0", 64), admin, nil)
+	e.refused(http.StatusBadRequest, "POST", "/v1/admin/test-files", admin, map[string]any{"name": "empty.mp3", "content_type": "audio/mpeg", "data": []byte{}})
+	e.refused(http.StatusRequestEntityTooLarge, "POST", "/v1/admin/test-files", admin, map[string]any{"name": "big.wav", "content_type": "audio/wav", "data": make([]byte, core.MaxTestFileBytes+200_000)})
+}

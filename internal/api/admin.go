@@ -1,6 +1,9 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -418,6 +421,58 @@ func (s *Server) holdRunner(w http.ResponseWriter, r *http.Request, actor string
 		return
 	}
 	noContent(w)
+}
+
+func (s *Server) adminTestFiles(w http.ResponseWriter, r *http.Request, actor string) {
+	files, err := s.core.TestFiles(r.Context())
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files, "max_bytes": core.MaxTestFileBytes})
+}
+
+// adminTestFile answers with a file and what is in it, which is how the
+// admin site carries a file from one region to another.
+func (s *Server) adminTestFile(w http.ResponseWriter, r *http.Request, actor string) {
+	file, err := s.core.TestFileContent(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, file)
+}
+
+// uploadTestFile stores a file for tests to upload. The file arrives inside
+// JSON, as every other request to this API does; encoding/json reads the
+// base64 of "data" into bytes.
+func (s *Server) uploadTestFile(w http.ResponseWriter, r *http.Request, actor string) {
+	var in struct {
+		Name        string `json:"name"`
+		ContentType string `json:"content_type"`
+		Data        []byte `json:"data"`
+	}
+	// Base64 is a third longer than what it carries.
+	limit := int64(core.MaxTestFileBytes)*4/3 + 64<<10
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		s.writeError(w, r, errBadRequest)
+		return
+	}
+	if int64(len(body)) > limit {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{fmt.Sprintf("a test file is at most %d MB", core.MaxTestFileBytes>>20)})
+		return
+	}
+	if err := json.Unmarshal(body, &in); err != nil {
+		s.writeError(w, r, errBadRequest)
+		return
+	}
+	file, err := s.core.SaveTestFile(r.Context(), actor, in.Name, in.ContentType, in.Data)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, file)
 }
 
 func (s *Server) testRunner(w http.ResponseWriter, r *http.Request, actor string) {

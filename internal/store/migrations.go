@@ -282,4 +282,17 @@ ALTER TABLE assignments ADD COLUMN deployed_container TEXT NOT NULL DEFAULT '';
 -- Set while the machine is being moved to the app's current version.
 ALTER TABLE assignments ADD COLUMN upgrading_since INTEGER NOT NULL DEFAULT 0;
 `,
+	// 5: files the operator uploaded for apps' tests to send, such as a
+	// sound clip for a transcription app. A file's id is the hash of its
+	// content, so a file is the same file in every region.
+	`
+CREATE TABLE test_files (
+	id           TEXT PRIMARY KEY,
+	name         TEXT NOT NULL,
+	content_type TEXT NOT NULL,
+	size         INTEGER NOT NULL,
+	data         BLOB NOT NULL,
+	created_at   INTEGER NOT NULL
+);
+`,
 }

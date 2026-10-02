@@ -14,6 +14,15 @@ type Prober interface {
 	Probe(ctx context.Context, runner OrchRunner, test Test) TestOutcome
 }
 
+// probe sends a test to a runner, with the files the test uploads.
+func (s *Service) probe(ctx context.Context, runner OrchRunner, test Test) TestOutcome {
+	prepared, err := s.prepareTest(ctx, test)
+	if err != nil {
+		return TestOutcome{Detail: err.Error()}
+	}
+	return s.prober.Probe(ctx, runner, prepared)
+}
+
 // TestOutcome is what a test found.
 type TestOutcome struct {
 	OK        bool
@@ -184,7 +193,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				outcomes[i] = s.prober.Probe(ctx, d.runner, d.app.Test)
+				outcomes[i] = s.probe(ctx, d.runner, d.app.Test)
 			}()
 		}
 		wg.Wait()
@@ -322,7 +331,7 @@ func (s *Service) TestRunnerNow(ctx context.Context, actor, runnerID string) (*T
 	if err != nil {
 		return nil, err
 	}
-	outcome := s.prober.Probe(ctx, *runner, app.Test)
+	outcome := s.probe(ctx, *runner, app.Test)
 	if err := s.applyTest(ctx, *runner, t, outcome, settings); err != nil {
 		return nil, orchError(err)
 	}
