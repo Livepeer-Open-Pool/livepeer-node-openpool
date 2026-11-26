@@ -12,7 +12,7 @@
 An orchestrator's operator decides who may join, which app each machine runs and what it costs. Open Pool does the rest: it takes applications, starts the apps on members' machines, tests each one before it gets real work and keeps testing it, records what each earned, and every seven rounds pays each member their share of what the orchestrator redeemed.
 
 > [!IMPORTANT]
-> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is being built: it holds members' tunnels, asks the pool service who may join and registers active runners with the node, and does not yet take the pool service's commands or report sessions.
+> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is being built: it holds members' tunnels, asks the pool service who may join, registers active runners with the node and takes the pool service's commands, and does not yet test runners or report what they earn.
 >
 > - [docs/architecture.md](docs/architecture.md) sets the arrangement before and after side by side.
 > - [MIGRATION-PLAN.md](MIGRATION-PLAN.md) has the decisions and the build order.

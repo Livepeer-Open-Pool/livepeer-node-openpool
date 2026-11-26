@@ -38,6 +38,13 @@ type Config struct {
 	// RunnerURL is RunnerListen as the node reaches it. The node must be
 	// allowed to call it: its RunnerGrants names this address.
 	RunnerURL string
+	// NodeMetricsURL is the node's MetricsListen, where the edge reads the
+	// round from. Empty for a region with no chain.
+	NodeMetricsURL string
+
+	// AdminListen is where the pool service drives the edge. Its endpoints
+	// carry no authentication: only the pool service may reach it.
+	AdminListen string
 }
 
 // ConfigFromEnv reads the configuration and reports everything wrong with it
@@ -97,6 +104,8 @@ func ConfigFromEnv() (Config, error) {
 		NodeURL:           httpURL("NODE_URL", true),
 		BootstrapSecret:   get("BOOTSTRAP_SECRET", "", true),
 		RunnerURL:         httpURL("RUNNER_URL", true),
+		NodeMetricsURL:    httpURL("NODE_METRICS_URL", false),
+		AdminListen:       get("ADMIN_LISTEN", "127.0.0.1:8947", false),
 	}
 	if cfg.OrchAddress != "" && !hexAddress.MatchString(cfg.OrchAddress) {
 		problems = append(problems, "OPENPOOL_EDGE_ORCH_ADDRESS must be an address: 0x and 40 hex digits")
@@ -104,8 +113,8 @@ func ConfigFromEnv() (Config, error) {
 	if cfg.HeartbeatTTL <= cfg.HeartbeatInterval {
 		problems = append(problems, "OPENPOOL_EDGE_HEARTBEAT_TTL must be longer than OPENPOOL_EDGE_HEARTBEAT_INTERVAL")
 	}
-	if cfg.Listen == cfg.RunnerListen {
-		problems = append(problems, "OPENPOOL_EDGE_LISTEN and OPENPOOL_EDGE_RUNNER_LISTEN must differ: one is for members' machines, the other for the node alone")
+	if cfg.Listen == cfg.RunnerListen || cfg.Listen == cfg.AdminListen || cfg.RunnerListen == cfg.AdminListen {
+		problems = append(problems, "OPENPOOL_EDGE_LISTEN, OPENPOOL_EDGE_RUNNER_LISTEN and OPENPOOL_EDGE_ADMIN_LISTEN must differ: one is for members' machines, one for the node alone, one for the pool service alone")
 	}
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("configuration:\n  %s", strings.Join(problems, "\n  "))

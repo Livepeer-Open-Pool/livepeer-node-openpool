@@ -75,7 +75,7 @@ func TestAWebhookNeedsAnAddressAndTheSecret(t *testing.T) {
 
 func TestConfigFromEnv(t *testing.T) {
 	set := func(t *testing.T, values map[string]string) {
-		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL"} {
+		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL", "NODE_METRICS_URL", "ADMIN_LISTEN"} {
 			t.Setenv("OPENPOOL_EDGE_"+name, values[name])
 		}
 	}
@@ -88,7 +88,7 @@ func TestConfigFromEnv(t *testing.T) {
 		cfg, err := ConfigFromEnv()
 		require.NoError(t, err)
 		require.Equal(t, Config{
-			Listen: "127.0.0.1:8945", RunnerListen: "127.0.0.1:8946",
+			Listen: "127.0.0.1:8945", RunnerListen: "127.0.0.1:8946", AdminListen: "127.0.0.1:8947",
 			PublicURL: "https://orch.example", AdmitURL: "http://openpool:8090/v1/orchestrator/admit", PoolSecret: "s3cret",
 			AdmitTimeout: 5 * time.Second, HeartbeatInterval: 5 * time.Second, HeartbeatTTL: 20 * time.Second,
 			NodeURL: "http://orchestrator:8935", BootstrapSecret: "b00t", RunnerURL: "http://edge:8946",

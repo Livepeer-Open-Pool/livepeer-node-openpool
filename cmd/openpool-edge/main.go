@@ -2,9 +2,9 @@
 // orchestrator is an unmodified livepeer/node. It holds their tunnels and
 // asks the pool service who may join. See docs/architecture.md.
 //
-// It is not finished. It does not yet take the pool service's commands, test
-// runners or report sessions: those are the steps after this in
-// MIGRATION-PLAN.md, and docs/edge.md says what is built.
+// It is not finished. It does not yet test runners or report sessions: those
+// are the steps after this in MIGRATION-PLAN.md, and docs/edge.md says what
+// is built.
 package main
 
 import (
@@ -60,6 +60,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	var round edge.RoundSource
+	if cfg.NodeMetricsURL != "" {
+		if round, err = edge.NodeRound(cfg.NodeMetricsURL); err != nil {
+			return err
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go registry.Run(ctx.Done())
@@ -72,15 +79,16 @@ func run(log *slog.Logger) error {
 
 	public := &http.Server{Addr: cfg.Listen, Handler: registry.PublicHandler(), ReadHeaderTimeout: 10 * time.Second}
 	runners := &http.Server{Addr: cfg.RunnerListen, Handler: registry.RunnerHandler(), ReadHeaderTimeout: 10 * time.Second}
-	failed := make(chan error, 2)
-	for _, server := range []*http.Server{public, runners} {
+	admin := &http.Server{Addr: cfg.AdminListen, Handler: registry.AdminHandler(round), ReadHeaderTimeout: 10 * time.Second}
+	failed := make(chan error, 3)
+	for _, server := range []*http.Server{public, runners, admin} {
 		go func() {
 			if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 				failed <- err
 			}
 		}()
 	}
-	log.Info("openpool-edge listening", "members", cfg.Listen, "runners", cfg.RunnerListen, "admit", cfg.AdmitURL, "node", cfg.NodeURL)
+	log.Info("openpool-edge listening", "members", cfg.Listen, "runners", cfg.RunnerListen, "admin", cfg.AdminListen, "admit", cfg.AdmitURL, "node", cfg.NodeURL)
 
 	select {
 	case err := <-failed:
@@ -97,5 +105,6 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	_ = public.Shutdown(shutdown)
 	_ = runners.Shutdown(shutdown)
+	_ = admin.Shutdown(shutdown)
 	return nil
 }
