@@ -1,0 +1,275 @@
+package e2e
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/accounts"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+)
+
+// harness runs the programs and containers of the end-to-end pool and keeps
+// their logs.
+type harness struct {
+	t     *testing.T
+	dir   string
+	start time.Time
+}
+
+func newHarness(t *testing.T) *harness {
+	dir := os.Getenv("OPENPOOL_E2E_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	} else {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	return &harness{t: t, dir: dir, start: time.Now()}
+}
+
+func (h *harness) logf(format string, args ...any) {
+	h.t.Helper()
+	h.t.Logf("[%4.0fs] %s", time.Since(h.start).Seconds(), fmt.Sprintf(format, args...))
+}
+
+func (h *harness) step(what string) { h.t.Helper(); h.logf("== %s", what) }
+
+func (h *harness) repoRoot() string {
+	root, err := filepath.Abs("../..")
+	require.NoError(h.t, err)
+	return root
+}
+
+// run runs a command to its end and fails the test with its output if it fails.
+func (h *harness) run(dir, name string, args ...string) string {
+	h.t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(h.t, err, "%s %s:\n%s", name, strings.Join(args, " "), out)
+	return strings.TrimSpace(string(out))
+}
+
+func (h *harness) docker(args ...string) { h.t.Helper(); h.run(h.dir, "docker", args...) }
+
+func (h *harness) dockerOutput(args ...string) string {
+	h.t.Helper()
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	require.NoError(h.t, err, "docker %s:\n%s", strings.Join(args, " "), out)
+	return strings.TrimSpace(string(out))
+}
+
+// container starts a container that lives as long as the test.
+func (h *harness) container(name string, args ...string) {
+	h.t.Helper()
+	_ = exec.Command("docker", "rm", "-f", name).Run()
+	h.docker(append([]string{"run", "-d", "--name", name}, args...)...)
+	h.t.Cleanup(func() {
+		h.saveOutput(name, "docker", "logs", name)
+		_ = exec.Command("docker", "rm", "-f", name).Run()
+	})
+}
+
+// digestOf is the image as its repository names it by digest.
+func (h *harness) digestOf(image, repository string) string {
+	h.t.Helper()
+	for _, digest := range strings.Fields(h.dockerOutput("image", "inspect", "--format", `{{join .RepoDigests " "}}`, image)) {
+		if strings.HasPrefix(digest, repository+"@sha256:") {
+			return digest
+		}
+	}
+	h.t.Fatalf("%s has no digest in %s", image, repository)
+	return ""
+}
+
+// saveOutput keeps a command's output beside the processes' logs.
+func (h *harness) saveOutput(name, command string, args ...string) {
+	out, _ := exec.Command(command, args...).CombinedOutput()
+	_ = os.WriteFile(filepath.Join(h.dir, name+".log"), out, 0o644)
+}
+
+// file writes a file only its owner can read, as livepeer/node requires of
+// its secrets, and returns its path. The content is written as it is: the
+// node reads a secret's exact bytes, a trailing newline included.
+func (h *harness) file(name, content string) string {
+	h.t.Helper()
+	path := filepath.Join(h.dir, name)
+	require.NoError(h.t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(h.t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+// process starts a program that lives as long as the test, with its output
+// in a log file. It returns a function that reads the log so far.
+func (h *harness) process(name string, env []string, bin string, args ...string) func() string {
+	h.t.Helper()
+	logPath := filepath.Join(h.dir, name+".log")
+	logFile, err := os.Create(logPath)
+	require.NoError(h.t, err)
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = h.dir
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if env != nil {
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, env...)
+	}
+	require.NoError(h.t, cmd.Start(), name)
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	h.t.Cleanup(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(15 * time.Second):
+			_ = cmd.Process.Kill()
+		}
+		logFile.Close()
+		if h.t.Failed() {
+			h.t.Logf("the end of %s:\n%s", logPath, tail(logPath, 40))
+		}
+	})
+	return func() string {
+		data, _ := os.ReadFile(logPath)
+		return string(data)
+	}
+}
+
+func tail(path string, lines int) string {
+	data, _ := os.ReadFile(path)
+	all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	return strings.Join(all, "\n")
+}
+
+// eventually waits until check holds.
+func (h *harness) eventually(what string, limit time.Duration, check func() bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(limit)
+	for !check() {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("waited %s for %s", limit, what)
+		}
+		time.Sleep(time.Second)
+	}
+	h.logf("%s: ok", what)
+}
+
+func (h *harness) status(url string) int {
+	res, err := http.Get(url)
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// agentProject is the Compose project the agent keeps this pool's containers in.
+func (h *harness) agentProject() string {
+	h.t.Helper()
+	var project string
+	h.eventually("the agent's containers", 3*time.Minute, func() bool {
+		for _, name := range strings.Fields(h.dockerOutput("ps", "--all", "--format", `{{.Label "com.docker.compose.project"}}`)) {
+			if strings.HasPrefix(name, "openpool-") {
+				project = name
+			}
+		}
+		return project != ""
+	})
+	return project
+}
+
+// localIP returns an address of this machine that containers can reach: the
+// agent and the tunnel run in containers and call the pool service and the
+// edge on the host.
+func localIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && ipn.IP.To4() != nil {
+				return ipn.IP.String()
+			}
+		}
+	}
+	return "127.0.0.1"
+}
+
+// poolClient calls the pool service's API as a site would.
+type poolClient struct {
+	t    *testing.T
+	base string
+}
+
+// try makes a call and returns the status; a 2xx answer is decoded into out.
+func (p *poolClient) try(method, path, token string, body, out any) int {
+	p.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		require.NoError(p.t, err)
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, p.base+path, reader)
+	require.NoError(p.t, err)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(p.t, err)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	require.NoError(p.t, err)
+	if res.StatusCode/100 == 2 && out != nil && len(data) > 0 {
+		require.NoError(p.t, json.Unmarshal(data, out), "%s %s: %s", method, path, data)
+	}
+	if res.StatusCode/100 != 2 {
+		p.t.Logf("%s %s answered %d: %s", method, path, res.StatusCode, data)
+	}
+	return res.StatusCode
+}
+
+// call is try that requires success.
+func (p *poolClient) call(method, path, token string, body, out any) {
+	p.t.Helper()
+	status := p.try(method, path, token, body, out)
+	require.Equal(p.t, 2, status/100, "%s %s answered %d", method, path, status)
+}
+
+// personalSign signs a text the way a wallet's personal_sign does.
+func personalSign(t *testing.T, key *ecdsa.PrivateKey, message string) string {
+	t.Helper()
+	signature, err := crypto.Sign(accounts.TextHash([]byte(message)), key)
+	require.NoError(t, err)
+	signature[64] += 27
+	return hexutil.Encode(signature)
+}
+
+// walletSignIn signs in as the member site does: a one-time value from the
+// service, in an EIP-4361 message the wallet signs.
+func (p *poolClient) walletSignIn(key *ecdsa.PrivateKey, domain string) string {
+	p.t.Helper()
+	var challenge struct {
+		Nonce  string
+		SignIn struct {
+			ChainID int `json:"chain_id"`
+		} `json:"sign_in"`
+	}
+	p.call("POST", "/auth/wallet/nonce", "", nil, &challenge)
+	message := fmt.Sprintf("%s wants you to sign in with your Ethereum account:\n%s\n\nSign in to Open Pool.\n\nURI: https://%s\nVersion: 1\nChain ID: %d\nNonce: %s\nIssued At: %s",
+		domain, crypto.PubkeyToAddress(key.PublicKey).Hex(), domain, challenge.SignIn.ChainID, challenge.Nonce, time.Now().UTC().Format(time.RFC3339))
+	var session struct{ Token string }
+	p.call("POST", "/auth/wallet/verify", "", map[string]string{"message": message, "signature": personalSign(p.t, key, message)}, &session)
+	return session.Token
+}

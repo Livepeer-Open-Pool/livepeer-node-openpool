@@ -12,7 +12,7 @@
 An orchestrator's operator decides who may join, which app each machine runs and what it costs. Open Pool does the rest: it takes applications, starts the apps on members' machines, tests each one before it gets real work and keeps testing it, records what each earned, and every seven rounds pays each member their share of what the orchestrator redeemed.
 
 > [!IMPORTANT]
-> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is being built: it holds members' tunnels, asks the pool service who may join, registers active runners with the node, takes the pool service's commands and tests, and reports what each session was worth. It has run beside the real pool service and the real node with no chain; it has not yet run with real payments, and there are no deployment files for it.
+> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is being built: it holds members' tunnels, asks the pool service who may join, registers active runners with the node, takes the pool service's commands and tests, and reports what each session was worth. It has run beside the real pool service and the real node on a Livepeer devnet, with a customer's ticket redeemed on the chain and a member paid from it (`./e2e.sh`). It has not run on Arbitrum One, and there are no deployment files for it yet.
 >
 > - [docs/architecture.md](docs/architecture.md) sets the arrangement before and after side by side.
 > - [MIGRATION-PLAN.md](MIGRATION-PLAN.md) has the decisions and the build order.
@@ -59,6 +59,7 @@ The reasoning behind each of these is in [DESIGN.md](DESIGN.md).
 | [`internal/`](internal) | The packages behind those three. `core` holds the pool's rules; `ledger` and `payouts` the money; `compose` what a machine is told to run. |
 | [`web/`](web/README.md) | The three sites, a TypeScript workspace: public, member and admin. Plain files that call each region's pool service from the browser. |
 | [`deploy/`](deploy/README.md) | Compose files for a region and for the sites, behind a Traefik you already run. |
+| [`test/e2e`](test/e2e) | The whole pool run on one machine, with real payments on a devnet: `./e2e.sh`. |
 | [`docs/`](docs) | The architecture before and after, the contract between the pool service and the orchestrator, the tunnel, the service's settings. |
 
 ## Build and test
@@ -98,7 +99,7 @@ Three kinds of test are not in `make check`:
 
 - **Against a real Docker daemon.** `OPENPOOL_DOCKER_TEST=1 go test ./internal/agent -run RealDocker`, and the agent's real image with `OPENPOOL_TEST_AGENT_IMAGE` and `OPENPOOL_TEST_TUNNEL_IMAGE` set for `go test ./internal/api -run AgentImageOnRealDocker`.
 - **The sites in a browser against two real pool services.** `pnpm -C web e2e`; see [web/README.md](web/README.md).
-- **A whole pool, from signing up to being paid.** `./e2e.sh` is not runnable here yet: the run it started builds the fork's orchestrator. Rebuilding it on livepeer/node is step 2 of [the plan](MIGRATION-PLAN.md#build-order).
+- **A whole pool, from signing up to being paid.** `./e2e.sh` starts a Livepeer devnet, the livepeer/node release `NODE_VERSION` names (on-chain, unmodified), the edge, Kafka, the pool service, the agent's real image with an app and its tunnel, and a `livepeer signer` as the customer's. One member signs up, is tested, serves a paid request and is paid on the chain. It needs Docker and takes about three minutes; `./e2e.sh keep-logs` keeps every program's log in `.e2e/`. What each step shows is in [`test/e2e/openpool_test.go`](test/e2e/openpool_test.go).
 
 ## Run and deploy
 

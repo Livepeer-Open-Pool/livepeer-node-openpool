@@ -135,10 +135,12 @@ Each step is one or more beads under the epic `openpool-6hk`. The table says wha
 | 2 | Money: an on-chain node on the devnet, `livepeer signer` as the customer's signer, fees from the edge, the pot from the chain. | `e2e.sh` ends as the fork's does: the member's address holds exactly the payout. | `.8`, `.9` |
 | 3 | One of your gateways' real clients against that harness. | It discovers the app, pays and gets its answer. This is what proves the wire format, which I have not verified beyond the harness's own customer already sending `Livepeer-Payer-Address` and calling `/generate-live-payment`. | `.10` |
 | 4 | Deployment files: the region's compose with node and edge, the node's TOML, `preflight.sh` extended, the documents as built, the gateway notice, the runbook below. | `preflight.sh` passes on the host with nothing started. | `.11`, `.12` |
-| 5 | The swap. | See the runbook. | `.13`, `.14`, `.15`, `openpool-6tv` |
+| 5 | The swap. | See the runbook. | `.13`, `.14`, `.15`, `.22`, `openpool-6tv` |
 | 6 | Afterwards: the old orchestrator drained and removed, the fork archived. | No container runs the fork's image. | `.16` |
 
-Outside the epic: `openpool-iim` (the sites' icons), `openpool-7pr` (a file permission on the host), `openpool-jy6` (a licence).
+Outside the epic: `openpool-iim` (the sites' icons) and `openpool-7pr` (a file permission on the host). The licence is MIT.
+
+Step 2 as built (`./e2e.sh`, `test/e2e`). The devnet is Livepeer's own image of a private chain with the protocol on it, the one go-livepeer's tests use. Three things about it are the harness's to make up for, and none is true of Arbitrum One: its Ethereum node is older than the `finalized` block tag, so a proxy in the harness answers that tag with the latest block; nobody starts its rounds, so the harness does; and its contracts are older than some of what `livepeer chain orchestrator register` reads, so the harness registers the orchestrator by calling the contracts. The node, the signer, the edge and the pool service run as they would in production, the node with a redemption wallet that is not the orchestrator's account. What the run found is in two places: the edge now gets its price table back within ten seconds of starting, not a minute; and a redemption sent as a round turns over is lost, which is [given up](docs/architecture.md#what-is-given-up) knowingly and followed up in `openpool-6hk.22`.
 
 The edge is the only substantial new code. The tunnel's server side exists in the fork already (`ai/runner/live_runner_tunnel.go`, about 180 lines) and is ported, not written.
 

@@ -158,13 +158,14 @@ A runner on probation or suspended is simply not in the list. livepeer/node alre
 2. **A probe does not pass through the orchestrator.** For an app that is a plain HTTP server the runner cannot tell a probe from work, which is the point of a probe. An app that calls back to the orchestrator during a session would see that call fail on a probe. No app in the catalog does.
 3. **One more hop** for every request, on the same host.
 4. **512 runners per edge,** livepeer/node's limit on the apps one runner registers. A larger region runs a second edge.
+5. **Nobody in the region starts the protocol's rounds.** The fork's orchestrator did; livepeer/node does not, and relies on someone on the network doing it, as someone always has. While a round is not started the node holds its winning tickets and redeems them afterwards. A redemption already sent in the block or two when a round turns over is refused by TicketBroker, and the node takes a refused redemption as final: that ticket is lost. The fork lost the same ticket the same way. `livepeer orchestrator redemptions` lists any such ticket as `reverted`.
 
 ## When something stops
 
 | What stops | Before | After |
 | --- | --- | --- |
 | The orchestrator | Every tunnel drops and every runner is forgotten; each registers again and is asked about again. Sessions end. | Tunnels stay up. Sessions end. The edge registers again when the node is back and lists the runners that were active. |
-| The edge | (no such piece) | Every tunnel drops; the node drops the edge's apps when its heartbeats stop. Runners register again and are tested again. |
+| The edge | (no such piece) | Every tunnel drops; the node drops the edge's apps when its heartbeats stop. Runners register again and are tested again. For up to ten seconds after it starts the edge has no price table, which the pool service sends that often, and turns runners away as running an app it does not offer; their tunnel commands try again. |
 | The pool service | New registrations are refused until it is back; running work goes on; events wait in Kafka. | The same. |
 | Kafka | Events are dropped and written to the orchestrator's log. | Events are dropped and written to the edge's log. |
 

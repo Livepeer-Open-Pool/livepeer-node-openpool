@@ -17,9 +17,12 @@
 | Sessions measured, and events written to Kafka | built, and tested with the pool service's own ledger and a real broker |
 | Requests turned away for lack of capacity, as an event | not yet (`openpool-6hk.20`) |
 
-Every part the pool service needs is there, and they have run together: `make node-check` starts the real pool service as a process beside the livepeer/node release that `NODE_VERSION` names and the edge, and takes a member from applying, through being tested, serving a customer's request and being suspended and reinstated, to a payout batch approved for them (`internal/edge/contract_test.go`).
+Every part the pool service needs is there, and they have run together, twice over:
 
-That run has no chain. The round and the price in wei are the test's, and the redeemed ticket is uploaded as the fork's orchestrator would have written it. What is left before a region can run on the edge is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the pot read from the chain, the same run on a devnet with real payments, and the deployment files.
+- `make node-check` starts the real pool service as a process beside the livepeer/node release that `NODE_VERSION` names and the edge, and takes a member from applying, through being tested, serving a customer's request and being suspended and reinstated, to a payout batch approved for them (`internal/edge/contract_test.go`). That run has no chain: the round and the price in wei are the test's, and the redeemed ticket is uploaded.
+- `./e2e.sh` runs the edge as its own program beside the same node on a Livepeer devnet, with real payments: a member's machine joins through the agent's real image, a customer finds the app through a `livepeer signer` and pays the node with a ticket, the node redeems it on the chain from its own wallet, the pool service reads that from the chain, and the member is paid (`test/e2e/openpool_test.go`).
+
+What is left before a region can run on the edge is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the deployment files, and the swap.
 
 ## How the node sees it
 
@@ -157,4 +160,4 @@ From `OPENPOOL_EDGE_*` environment variables. Any of them can be given as `<NAME
 | The pool service evicts a runner or a member | closes the tunnels and forgets the registrations; a tunnel command that asks to join again is put to the pool service again, which is where a ban lives |
 | Kafka is away | gives up on each event after a few attempts and writes it whole to the log; sessions and payments are not held up |
 | The edge is stopped | publishes the events still waiting, unregisters from the node first, so the node stops sending work, then closes the tunnels |
-| The edge restarts | holds nothing afterwards: each tunnel command finds its registration gone and registers again, and the pool service is asked again |
+| The edge restarts | holds nothing afterwards: each tunnel command finds its registration gone and registers again, and the pool service is asked again. Until the pool service next sends the price table, which it does every ten seconds, the edge offers no app and turns each registration away with `400`; the tunnel command tries again |
