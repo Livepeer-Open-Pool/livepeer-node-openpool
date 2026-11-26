@@ -167,34 +167,13 @@ The edge is the only substantial new code. The tunnel's server side exists in th
 
 ## The swap
 
-Before the window:
+The list for the day, with its commands, the checks after each step and the way back, is [docs/swap-runbook.md](docs/swap-runbook.md). In short: the new files are prepared beside the old and checked with `preflight.sh` while the old run; on the day the apps are paused, the old orchestrator's unredeemed tickets are counted, the new files are started with `--remove-orphans`, and five checks and one paid request say it worked. Going back is starting the old files again, which works because the new pool service only adds to the database.
 
-1. Steps 0 to 4 are done and the images are pushed.
-2. The redemption wallet exists, is funded and is backed up, and `./preflight.sh` passes on the host with the new files and nothing started.
-3. The RPC is steady.
-4. Gateways have the notice and the time.
-5. `sqlite3 … ".backup"` of the pool service's database, and a copy of `openpool-compose.key`. A copy of the orchestrator's volume.
-6. The previous `docker-compose.yml` and `.env` are kept beside the new ones.
-
-In the window:
-
-1. Pause the apps on the admin site, so no new work starts.
-2. Look at the old orchestrator's queue of winning tickets. If it is empty, stop it. If not, leave it running as a service of its own, without Traefik labels, until it has redeemed them; its redemptions still arrive through Kafka and the new stack's come from the chain, from another wallet, so nothing is counted twice.
-3. `docker compose pull && docker compose up -d --remove-orphans` with the new files and a `.env` written from the new `.env.example`: node, edge, the new pool service. Redpanda is untouched. `--remove-orphans` matters: the old orchestrator's container is no service of the new file, and while it runs its TCP router takes every connection to the orchestrator's name before the new routers see one. If it still has tickets to redeem (step 2), start it again afterwards under another name with no Traefik labels.
-4. The pool service now names the new tunnel image. Within a minute each agent replaces its tunnels, which register with the edge, are tested and go active.
-5. Check: `docker compose ps` all healthy; `docker compose logs edge | grep "registered with the node"`; `curl https://<ORCH_HOST>/discovery` without `-k`; one paid request from a test client (`test/e2e/gateway_client.py` with your signer is one); its session in the ledger.
-6. Switch the gateways on.
-
-To go back: start the previous compose file with the previous `.env`. The old orchestrator's volume was not touched; the agents follow the tunnel image back. For this to work the new pool service may only add to the database, never change what the old one reads. If that cannot be kept, going back also means restoring the backup.
+The swap has not been rehearsed: there is one production region. What has been run is every program together with real payments on a devnet, and the deployment files behind a real Traefik on one machine.
 
 ## What gateways are told
 
-To be written in step 4. Checked in step 3 with Livepeer's gateway SDK: a gateway that is given its signer's address and the app's name needs nothing changed. The gateways already pay through `livepeer signer` and find runners through its `/discover-orchestrators`, so the notice is short:
-
-1. From the stated time, `orch-eu-central.open-pool.com` serves a certificate an authority signed. Anything that was told to skip certificate checking for it no longer needs to.
-2. Sessions open at the time of the swap end.
-3. For anyone who called them directly: `/pool/{app}/…` and the `apps` list in discovery are gone. Take the runners discovery lists for the app's name.
-4. The signer's `Orchestrators` (or its discovery webhook) names `https://orch-eu-central.open-pool.com`, and its price limits (`MaxHourlyPrice`, `MaxFixedPrice`) and ticket limits (`MaxTicketEV`, `MaxBatchEV`) must admit the pool's prices and the ticket size chosen in `openpool-6hk.13`. The run sets the two ticket limits to the ticket's size; what a signer does with a smaller limit is livepeer/node's documented behaviour and was not tried here.
+The notice is [docs/gateway-notice.md](docs/gateway-notice.md), with the time, the ticket's size and a contact to fill in. It was checked in step 3 with Livepeer's gateway SDK: a gateway that is given its signer's address and the app's name needs nothing changed.
 
 ## Not in this plan
 

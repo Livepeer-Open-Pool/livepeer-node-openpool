@@ -120,7 +120,9 @@ Three kinds of test are not in `make check`:
 | [docs/live-runner-pool.md](docs/live-runner-pool.md) | What the pool service expects of the orchestrator beside it: the admission webhook, the administrative endpoints, the probe, the events. |
 | [docs/tunnel.md](docs/tunnel.md) | The connection a member's machine opens. |
 | [docs/pool-service.md](docs/pool-service.md) | Every setting of the pool service. |
-| [docs/edge.md](docs/edge.md) | The edge: what is built, its two listeners, its settings. |
+| [docs/edge.md](docs/edge.md) | The edge: what is built, its three listeners, its settings. |
+| [docs/swap-runbook.md](docs/swap-runbook.md) | Moving a running region from the go-livepeer orchestrator to livepeer/node, step by step, and going back. |
+| [docs/gateway-notice.md](docs/gateway-notice.md) | What customers' gateways are told about the move. |
 | [web/README.md](web/README.md) | The three sites: building, configuring, hosting. |
 | [deploy/README.md](deploy/README.md) | Deploying a region and the sites. |
 

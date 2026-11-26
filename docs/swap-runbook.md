@@ -1,0 +1,121 @@
+# The swap: one region from the go-livepeer orchestrator to livepeer/node
+
+This is the list for the day a running region is moved. It is written for the region that exists, `eu-central` on `gpu-eu-central`, whose files are in `/opt/openpool/eu-central`; for another, read its own names for these.
+
+**What it has been tried on.** Every program in the new arrangement has run together with real payments on a devnet (`./e2e.sh`), and the files in `deploy/region` have been started behind a real Traefik on one machine (`./e2e.sh region`). The swap itself, on a host with the old arrangement running, has not been rehearsed: there is one production region and no second one to rehearse on. The steps below are therefore ordered so that each can be checked before the next, and so that going back is starting the old files again.
+
+**What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of members.
+
+## Before the day
+
+Each of these is a bead; `bd show <id>` has the detail.
+
+| | What | Bead |
+| --- | --- | --- |
+| 1 | The ticket's face value and winning probability are chosen | `openpool-6hk.13` |
+| 2 | The Arbitrum RPC is one that stays up. Today's drops several times a day; livepeer/node stops taking payments while it is away, and the pool service closes no window | `openpool-6tv` |
+| 3 | It is known who starts the protocol's rounds, since the node does not | `openpool-6hk.22` |
+| 4 | The images are built from one commit and pushed: `./build-images.sh`, then the tunnel's digest | `openpool-6hk.14` |
+| 5 | The region's redemption wallet exists, holds ETH for gas, and its key and password are backed up somewhere that is not this host | `openpool-6hk.14` |
+| 6 | Gateways have [the notice](gateway-notice.md) and the time | `openpool-6hk.14` |
+
+## The new files, beside the old
+
+On the host, with nothing stopped. The old files stay where they are and are not edited.
+
+```bash
+cd /opt/openpool
+cp -a eu-central eu-central.before-swap          # the way back: compose file, .env, secrets
+mkdir eu-central-node && cd eu-central-node      # the new region's directory, and it keeps this name
+# copy deploy/region/{docker-compose.yml,offchain.override.yml,preflight.sh,.env.example} here
+cp .env.example .env                              # and fill it in, from the old .env where a setting has kept its name
+cp -a ../eu-central/secrets secrets
+```
+
+In `.env`: `REGION_ID`, the names, the Traefik settings, `KAFKA_TOPIC`, `ADMIN_EMAIL` and `MAIL_FROM` are what they were. `NODE_IMAGE`, `EDGE_IMAGE`, `ORCH_ADDRESS`, `REDEMPTION_WALLET`, `TICKET_FACE_VALUE` and `TICKET_WIN_PROB` are new. `REGION_ID` must not change: the compose project, and with it the pool service's volume, is named after it.
+
+In `secrets/`: add `bootstrap_secret`, `node_keystore` and `node_keystore_password` as [the guide](../deploy/README.md#secrets) has them, and give the last two to user 65532, mode 400. `pool_secret`, `session_secret`, `payout_keystore`, `payout_password` and `resend_api_key` are kept as they are. `orch_secret`, `orch_eth_password` and `orch_keystore/` are the old orchestrator's and are no longer read; leave them until [afterwards](#afterwards).
+
+```bash
+sudo ./preflight.sh
+```
+
+It must end with no problem. Some warnings are expected while the old region runs, and say what the swap will meet: that the project `openpool-eu-central` already exists; that its `redpanda` and `openpool` volumes exist and will be used, which is the point; that the `orchestrator` volume is the old orchestrator's; and that the old orchestrator has a TCP router for the orchestrator's name. Any other warning is to be understood before the day.
+
+## The day
+
+1. **Back up what cannot be made again.**
+
+   ```bash
+   mkdir -p /opt/openpool/before-swap && cd /opt/openpool/before-swap
+   sudo docker run --rm -v openpool-eu-central_openpool:/data -v "$PWD":/out alpine sh -c \
+     'apk add -q sqlite && sqlite3 /data/openpool.db ".backup /out/before-swap.db" && cp /data/openpool-compose.key /out/'
+   sudo docker run --rm -v openpool-eu-central_orchestrator:/data -v "$PWD":/out alpine tar czf /out/orchestrator-volume.tgz -C /data .
+   ```
+
+   The first takes a consistent copy of the database while the pool service runs, and the key that signs what members' machines run. Copy the three files off the host.
+
+2. **Pause the apps** on the admin site, so no new work starts. Wait for sessions to end.
+
+3. **See what the old orchestrator still has to redeem.** Its winning tickets are in `lpdb.sqlite3` in its volume:
+
+   ```bash
+   sudo docker run --rm -v openpool-eu-central_orchestrator:/data alpine sh -c \
+     'apk add -q sqlite && sqlite3 "$(find /data -name lpdb.sqlite3 | head -1)" "SELECT count(*) FROM ticketQueue WHERE redeemedAt IS NULL AND txHash IS NULL"'
+   ```
+
+   `0` is expected: the region's one closed window had a pot of nothing. If it is not `0`, wait: a ticket is redeemed some forty blocks after it was made. What the old orchestrator redeems reaches the pool service as it always has, through Kafka.
+
+4. **Start the new files, and remove what they replace.**
+
+   ```bash
+   cd /opt/openpool/eu-central-node
+   sudo docker compose pull
+   sudo docker compose up -d --remove-orphans
+   ```
+
+   `--remove-orphans` is not optional. The old orchestrator's container is no service of the new file; left running, its TCP router takes every connection to the orchestrator's name before the new routers see one. Redpanda and the pool service's volume are the same ones as before: the project's name has not changed.
+
+5. **Check, in this order.** Each line is something the one after it needs.
+
+   ```bash
+   sudo docker compose ps                                              # redpanda, node, edge, openpool: healthy
+   sudo docker compose logs edge | grep "registered with the node"     # the edge and the node agree on the bootstrap secret and the node's name
+   curl -fsS https://orch-eu-central.open-pool.com/discovery           # no -k: the certificate is one an authority signed. [] for now
+   sudo docker compose logs openpool | grep "the pot is read from the chain from here on"
+   sudo docker compose logs openpool | grep -c "prices not pushed"     # a few at the start, then no more
+   ```
+
+6. **Resume the apps** on the admin site. The pool service now names the new tunnel image; each member's agent fetches its new compose file within its interval and replaces its tunnels, which register with the edge, are tested, and go active. On the admin site the runners come back one by one; `sudo docker compose logs -f edge` shows each.
+
+7. **One paid request**, from a gateway of your own or with `test/e2e/gateway_client.py` and your signer:
+
+   ```bash
+   uv run --no-project --python 3.12 --with livepeer-gateway==1.0.0 python test/e2e/gateway_client.py <your signer's URL> <an app's name>
+   ```
+
+   Then on the admin site: the session is there, with a fee. That is the whole path: discovery, payment, the node, the edge, the tunnel, the app, the event, the ledger.
+
+8. **Tell the gateways** it is done.
+
+## Going back
+
+Until [afterwards](#afterwards), going back is starting the old files:
+
+```bash
+cd /opt/openpool/eu-central-node && sudo docker compose down          # not -v: the volumes are the old arrangement's too
+cd /opt/openpool/eu-central && sudo docker compose up -d
+```
+
+The old orchestrator's volume was not touched. The pool service's database has one table more than the old service knows, which it does not mind: the new service only adds to the database, and a test holds it to that. Members' agents follow the tunnel image back. What the new node redeemed stays in the books; what it had won and not yet redeemed is in the `node` volume, and is redeemed if the new files are started again while those tickets are still valid, which the protocol counts in rounds.
+
+If the database itself is in doubt, stop the pool service and put `before-swap.db` back in place of `openpool.db`.
+
+## Afterwards
+
+Once a payout window has closed with the new arrangement and been paid (`openpool-6hk.16`):
+
+- `sudo docker volume rm openpool-eu-central_orchestrator`, after the count in step 3 has been `0` for a day.
+- Remove `orch_secret`, `orch_eth_password` and `orch_keystore/` from `secrets/`. This also ends `openpool-7pr`: the key that was readable by every user of the host is gone from it.
+- Remove `/opt/openpool/eu-central` and `eu-central.before-swap` once their copies are safe elsewhere. `eu-central-node` keeps its name: Compose mounts the secrets from where the directory is, so renaming it restarts every service.
+- Archive the fork.

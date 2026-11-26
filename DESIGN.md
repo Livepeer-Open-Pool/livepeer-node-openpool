@@ -1,10 +1,10 @@
 # Open Pool: design of the pool service
 
-**Status:** all seven steps of the [build order](#build-order) are built, 2026-10-02.\
-**Companion:** `doc/live-runner-pool.md` describes the orchestrator side, which is built (changes 0 to 8 on `feat/open-pool-enhancements`).\
+**Status:** built. The pool service, the agent and the sites as designed here, 2026-10-02, beside a go-livepeer orchestrator with pool features added to it; since 2026-11-26 beside an unmodified [livepeer/node](https://github.com/livepeer/node) with `openpool-edge`, which this document now describes. Production runs the first arrangement until [the swap](MIGRATION-PLAN.md#the-swap).\
+**Companions:** [docs/architecture.md](docs/architecture.md) sets the two arrangements side by side; [docs/live-runner-pool.md](docs/live-runner-pool.md) is what the pool service expects of the orchestrator beside it, which the edge provides; [docs/edge.md](docs/edge.md) is the edge.\
 **Reader:** Mike, who made these decisions in conversation and is checking them before the build; later, whoever builds or operates the pool.
 
-Open Pool lets people with GPUs ("members") serve Livepeer Live Runner apps through an orchestrator they do not own, and pays them for it. The orchestrator admits, routes and records. Everything else lives here: who may join, what each machine runs, whether it works, what it earned, and paying it out.
+Open Pool lets people with GPUs ("members") serve Livepeer Live Runner apps through an orchestrator they do not own, and pays them for it. The orchestrator takes customers' payments and routes their requests; the edge beside it holds members' connections and records what each did. Everything else lives here: who may join, what each machine runs, whether it works, what it earned, and paying it out.
 
 Points marked **(assumed)** were not decided in conversation. They are collected in [Assumptions to confirm](#assumptions-to-confirm).
 
@@ -12,12 +12,13 @@ Points marked **(assumed)** were not decided in conversation. They are collected
 
 | Piece | Language | Runs | Does |
 | --- | --- | --- | --- |
-| Pool service | Go, own module in `pool/` | once per region, beside one orchestrator node | members, machines, assignments, credentials, admission, tests, earnings, payouts, emails, the API |
+| Pool service | Go | once per region, beside one orchestrator node | members, machines, assignments, credentials, admission, tests, earnings, payouts, emails, the API |
 | Member agent | Go, same module | on each member machine | keeps the machine running what the pool assigned it |
 | Web sites | TypeScript (Lit, Effect, modern CSS, semantic HTML; SEO on public pages) | three static sites | `open-pool.com` marketing, `app.open-pool.com` members, `admin.open-pool.com` operator |
-| go-livepeer additions | Go | in the orchestrator | three small additions, listed [below](#go-livepeer-additions) |
+| Edge | Go, same module | once per region, beside the orchestrator node | members' tunnels, admission, which runners the node is told of, tests of one runner, what each session was worth. [Listed below](#what-the-pool-service-needs-of-the-orchestrator) |
+| Orchestrator | livepeer/node, as released | once per region | customers: discovery, sessions, payments, redeeming tickets. Nothing of the pool's is in it |
 
-The pool service and go-livepeer share no code. `pool/` has its own `go.mod`, so neither can import the other and the directory can move to its own repository unchanged. They talk over four channels: the admission webhook, the orchestrator's CLI port, probe requests on the orchestrator's public port, and Kafka.
+The pool service and the orchestrator share no code, and the pool service never talks to the node: it talks to the edge, over four channels. The admission webhook, which the edge calls; the edge's listener for the pool service, for commands; tests of one runner, on the same listener; and Kafka, where the edge writes what happened. What the node redeemed, the pool service reads from the chain.
 
 ```text
                     open-pool.com   app.open-pool.com   admin.open-pool.com
@@ -26,12 +27,12 @@ The pool service and go-livepeer share no code. `pool/` has its own `go.mod`, so
               ┌──────────────────────────┴──────────────────────────┐
      region us-east                                          region eu-west
   ┌────────────────────┐                                  ┌────────────────────┐
-  │ pool service  ◀────┼── webhook ── orchestrator node   │ pool service …     │
-  │  SQLite            ├── CLI port ─▶                    │                    │
-  │  payout wallet     ├── probes ───▶                    │                    │
-  │                ◀───┼── Kafka ────                     │                    │
-  └─────────▲──────────┘                                  └────────────────────┘
-            │ desired state, reports            ▲ tunnel (work)
+  │ pool service  ◀────┼── webhook ── edge ── livepeer/node │ pool service …   │
+  │  SQLite            ├── commands ─▶  │      ▲ customers  │                  │
+  │  payout wallet     ├── tests ────▶  │                   │                  │
+  │                ◀───┼── Kafka ────   │                   │                  │
+  └─────────▲──────────┘                │                   └──────────────────┘
+            │ desired state, reports    ▲ tunnel (work)
      member machine: agent ─ docker ─▶ app container + livepeer_runner_tunnel
 ```
 
@@ -69,7 +70,7 @@ The pool service and go-livepeer share no code. `pool/` has its own `go.mod`, so
 | Public data | Apps, prices, capacity, and a leaderboard ranked by earnings. A marketing site explains how to connect and sign up and carries the terms. |
 | Name and domains | Open Pool. Three separate UI apps: `open-pool.com` marketing, `app.open-pool.com` members, `admin.open-pool.com` operator. |
 | Storage | SQLite. |
-| Orchestrator control | Through the orchestrator's CLI port. |
+| Orchestrator control | Through the edge's listener for the pool service, which has the endpoints the go-livepeer orchestrator's CLI port had. |
 
 ## Terms used here
 
@@ -118,7 +119,7 @@ pool/
                         members, machines, assignments, credentials, admission, runners, audit,
                         and the pass that tests, promotes, suspends and drains runners
     auth/               wallet sign-in, admin code, session tokens
-    orchestrator/       CLI-port client, and the prober that tests a runner through the probe route
+    orchestrator/       client of the edge's listener for the pool service, and the prober that tests a runner through it
     mail/               the admin emails and the sign-in code
     api/                HTTP handlers
     testkit/            what the tests share
@@ -139,9 +140,10 @@ Deployment settings come from a config file or environment. Pool policy lives in
 | Region id and name | e.g. `us-east`, "US East" |
 | Listen address, public API URL | where the sites and agents reach this service |
 | Database path | the SQLite file |
-| Orchestrator service URL, CLI URL, pool secret | the node this service belongs to; the secret is `-liveRunnerPoolSecret` |
+| Orchestrator service URL, command URL, test URL, pool secret | the orchestrator's public name, where members' tunnels connect; the edge's listener for this service, for commands and for tests; the secret the edge has too |
 | Kafka brokers, topic, consumer group | where the node's events are read from |
-| Ethereum RPC URL, chain id | Arbitrum One, for sending payments |
+| Ethereum RPC URL, chain id | Arbitrum One, for sending payments and reading the pot |
+| Redemption wallet, orchestrator address | whose redemptions are this region's pot: what the node's wallet redeemed for the orchestrator |
 | Payout keystore and password file | this region's payout wallet |
 | Session signing secret | shared by all regions, so a session from one is accepted by the others |
 | Compose signing key file | signs the files agents apply; created on first start. Agents trust the key they were installed with, so it must be kept: losing it means every member installs again |
@@ -290,7 +292,7 @@ What the agent does when things go wrong:
 | The pool refuses the credential (machine removed, member banned, credential replaced) | leaves everything running for an hour, so sessions of a removed machine can finish, then stops what the pool had it start. Volumes stay |
 | The agent itself stops | the containers keep running and restart by themselves; the agent picks them up when it is back |
 
-The tunnel image is built from go-livepeer's `docker/Dockerfile.runner-tunnel` (the tunnel binary alone, a few megabytes) and the agent's from `docker/Dockerfile.agent` (the agent, the Docker CLI and its compose plugin).
+The tunnel image is built from `docker/Dockerfile.runner-tunnel` (the tunnel binary alone, a few megabytes) and the agent's from `docker/Dockerfile.agent` (the agent, the Docker CLI and its compose plugin).
 
 What this gives: a member installs once; version changes and reassignments need nothing from them; the operator sees real hardware.
 
@@ -306,7 +308,7 @@ A test is a request, what a good answer to it looks like, and a time limit.
 
 These shapes cover what an OpenAI-compatible server offers over plain HTTP: chat, responses, embeddings, image generation, speech, transcription, translation and image edits. A WebSocket (realtime) and a job that takes several calls (a batch, a video generation that is polled) cannot be tested this way; give such an app a test of something simple it also serves. For a persistent app the test opens a session first, sends the request to the session, and stops the session. Video itself is not checked in this version.
 
-Tests run through the orchestrator's probe: an unpaid session on one named runner that the runner cannot tell from paid work.
+Tests run through the edge's probe: an unpaid session on one named runner, sent down its tunnel, that the runner cannot tell from paid work.
 
 | Runner is | Test result | Then |
 | --- | --- | --- |
@@ -334,7 +336,7 @@ A machine with nothing running is told the new version at once. A runner the ope
 
 ### Earnings, windows and payouts
 
-**Earnings.** The service reads the orchestrator's events from Kafka, one topic per region. Each fee event adds to `earnings` for its member, app and round. Events are recorded by id, so a redelivered event changes nothing. A session's released event carries the session's totals; a session is worth the larger of that total and the sum of its fee events, so lost fee events do not lose a member money and nothing is counted twice, whatever order events arrive in. The pool's own tests are unpaid and are not counted as work.
+**Earnings.** The service reads the orchestrator's events from Kafka, one topic per region. Each fee event adds to `earnings` for its member, app and round. (The edge sends no fee events, only each session's total when it ends, which the rule below books the same.) Events are recorded by id, so a redelivered event changes nothing. A session's released event carries the session's totals; a session is worth the larger of that total and the sum of its fee events, so lost fee events do not lose a member money and nothing is counted twice, whatever order events arrive in. The pool's own tests are unpaid and are not counted as work.
 
 Events can also be uploaded to `POST /v1/orchestrator/events` with the pool secret, as a JSON array or one event per line. The orchestrator writes any event it had to drop to its log whole; this is how such events are put back. Uploading an event twice changes nothing.
 
@@ -440,15 +442,21 @@ Each app is a standalone Vite build into plain files (HTML, JavaScript, CSS) tha
 
 **Stack**, from the skills named for this work: Lit components with its reactive state, context and routing on platform APIs; Vite and Vitest; Effect for everything that is not a component, with every API response decoded by a schema before it is used; modern CSS without a utility framework; semantic HTML; Google's guidance for the public pages (titles, descriptions, structured data, sitemap, canonical URLs).
 
-## go-livepeer additions
+## What the pool service needs of the orchestrator
 
-| Addition | Why |
+The pool service was built against a go-livepeer orchestrator with "pool mode" added to it. livepeer/node has none of that and is not changed: the edge provides it, beside the node. [docs/live-runner-pool.md](docs/live-runner-pool.md) is the contract in full; this is who keeps each part of it now.
+
+| What the pool service needs | Who provides it |
 | --- | --- |
-| Every orchestrator event carries `round`, the current round when it happened | windows are counted in rounds |
-| New event `orchestrator_ticket_redeemed` with the ticket's value, sender, transaction and round, emitted when the node's redemption succeeds (`pm/queue.go`, where the ticket is marked redeemed) | the pot, known from the node and not from the chain |
-| New event `live_runner_requests_refused`, a count per app of requests answered `503` for lack of capacity, at most one event per app every ten seconds | the "turned away" column |
+| To be asked before any runner registers, and to have its answer (member, app, state) kept | the edge, which members' tunnels register with |
+| A runner admitted on probation to get no customers until it is made active | the edge: it tells the node only of active runners |
+| To list runners, set a runner's state, evict a runner or a member, set each app's price | the edge's listener for the pool service |
+| To send one named runner an unpaid request it cannot tell from work | the edge, straight down the runner's tunnel |
+| An event for every registration, state change, removal and session, with the round and, for a session, what it was worth | the edge, to Kafka. It measures each session itself, at the price the node advertised: the node bills the customer and tells nobody what it billed |
+| What the node redeemed, by round | nobody tells it. The pool service reads it from the chain, by the wallet the region's node redeems with |
+| The current round | the edge, from the node's metrics |
 
-A ticket the node gives up on is also marked redeemed in its database; the event is emitted only when the redemption succeeded.
+One thing is not provided yet: a count of requests turned away for lack of capacity, which the operator's demand view shows as zero (`openpool-6hk.20`).
 
 ## What this version does not do
 
@@ -470,14 +478,18 @@ A ticket the node gives up on is also marked redeemed in its database; the event
 | 4 | Ledger, windows, batches, approval, sending, emails | **Built.** A window of events produces the batch the formula predicts; an approved batch pays each member once, also across a restart mid-send. The go-livepeer test feeds a real orchestrator's events to the pool service and sees the batch built and approved. Not exercised yet: a real Kafka broker (the tests upload events over HTTP, and the consumer loop is untested) and a real chain (the tests pay on an in-memory one that follows a node's nonce, receipt and error behaviour) |
 | 5 | Member agent and signed compose files | **Built.** One command on a box brings its assigned app online beside its tunnel; changing the assignment or the app's version switches it with no action from the member; unassigning takes it down. Shown by running the agent's real image against the service and a real Docker daemon (`TestAgentImageOnRealDocker`, run on request), with the allowlist, the signature, the rollout and the agent's failure handling covered by the module's tests. Not exercised yet: a tunnel started by the agent registering with a real orchestrator, which is the harness (step 7), and a machine with NVIDIA GPUs (the test box has none, so the GPU reservation and `nvidia-smi` listing are untested on hardware) |
 | 6 | The three sites | **Built.** Every page listed above works against two regions, and with one of them stopped: 31 end-to-end tests drive the three sites in a browser against two real pool services, with real wallet signatures and the operator's emailed code, and end by stopping each region in turn. Under them are the unit tests of the shared packages (the service's JSON decoded by schema, the workflows against stand-in regions, components in a real browser) and of the public site's rendered pages. Not exercised yet: a real orchestrator behind the regions (the tests use a stand-in for its CLI and service ports), a real browser wallet extension (the tests inject the same interface one provides), and a real payout wallet (payout batches are approved and shown, and nothing is sent) |
-| 7 | End-to-end harness | **Built.** `pool/e2e.sh` runs, in about three minutes: a Livepeer devnet with the protocol's contracts, an on-chain orchestrator in pool mode, Kafka, the pool service with a funded payout wallet, the agent's real image starting an echo app and its tunnel with Docker, and a customer paying through a remote signer. A member signs up and is approved, runs the install command, and the runner is tested through the orchestrator and goes active; a customer's paid request is answered by the member's app; its fee arrives through Kafka and the ticket redeemed on the chain becomes the window's pot; the window closes, the operator approves, and the member's address holds exactly the payout. This closes what steps 4 to 6 had left unexercised: a real Kafka broker, a real chain, and a tunnel registering with a real orchestrator. Still not exercised: a machine with NVIDIA GPUs, email through Resend, a browser wallet extension, and Arbitrum itself (the devnet is a local geth) |
+| 7 | End-to-end harness | **Built**, then against the go-livepeer orchestrator. `pool/e2e.sh` ran, in about three minutes: a Livepeer devnet with the protocol's contracts, an on-chain orchestrator in pool mode, Kafka, the pool service with a funded payout wallet, the agent's real image starting an echo app and its tunnel with Docker, and a customer paying through a remote signer. A member signs up and is approved, runs the install command, and the runner is tested through the orchestrator and goes active; a customer's paid request is answered by the member's app; its fee arrives through Kafka and the ticket redeemed on the chain becomes the window's pot; the window closes, the operator approves, and the member's address holds exactly the payout. This closes what steps 4 to 6 had left unexercised: a real Kafka broker, a real chain, and a tunnel registering with a real orchestrator. Still not exercised: a machine with NVIDIA GPUs, email through Resend, a browser wallet extension, and Arbitrum itself (the devnet is a local geth) |
+
+| 8 | The move to livepeer/node: the edge, the pot read from the chain, the same end-to-end run on livepeer/node with Livepeer's gateway SDK as a customer, the files that deploy it | **Built**, 2026-11-26. `./e2e.sh` and `./e2e.sh region`; [MIGRATION-PLAN.md](MIGRATION-PLAN.md#build-order) has each step and what it found. Not done: the swap in production |
+
+Steps 1 to 7 are as they were written when built, in the go-livepeer fork: "the orchestrator" in them is that fork's, and the tests they name in go-livepeer have their counterparts here in `internal/edge/contract_test.go` and `test/e2e`.
 
 ## What the end-to-end run showed
 
-Two things about how money moves, worth knowing before running a pool for real. Neither is a defect of the pool service; both follow from how the orchestrator handles tickets.
+Two things about how money moves, worth knowing before running a pool for real. Neither is a defect of the pool service; both follow from how an orchestrator handles tickets, and both were seen again on livepeer/node.
 
 1. **A ticket is redeemed later than it is earned.** The orchestrator redeems a winning ticket once its parameters expire, forty blocks after it was made. The fee is booked in the round the work was done; the pot grows in the round the ticket was redeemed. With windows of seven rounds of about a day each this only matters for work done in the last minutes of a window: its ticket adds to the next window's pot. That is the rule already decided ("a ticket counts in the round it was redeemed"); the run just makes its edge visible.
-2. **The orchestrator gives up on a ticket whose redemption fails.** A redemption sent in the moment between a round starting and its being initialized is refused by the protocol, and go-livepeer then marks the ticket as dealt with and does not try again. On the devnet, where a round is fifty blocks, this is easy to hit, and the harness times its request to stay clear of it. On Arbitrum a round is about a day, so it is rare, but when it happens the ticket's value never reaches the pot. This is upstream behaviour in `pm/queue.go`, untouched here.
+2. **The orchestrator gives up on a ticket whose redemption fails.** A redemption sent in the moment between a round starting and its being initialized is refused by the protocol, and the orchestrator then takes the ticket as dealt with and does not try again. livepeer/node holds a ticket while it sees the round is not started, so only a redemption already sent as the round turns is lost; it lists such a ticket as `reverted`. On the devnet, where a round is fifty blocks, this is easy to hit, and the harness times its requests to stay clear of it. On Arbitrum a round is about a day, so it is rare, but when it happens the ticket's value never reaches the pot. livepeer/node does not start rounds itself, where the go-livepeer orchestrator could: someone on the network has to (`openpool-6hk.22`).
 
 ## Assumptions to confirm
 
