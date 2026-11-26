@@ -6,7 +6,7 @@ This is the list for the day a running region is moved. It is written for the re
 
 **What the rehearsal does not show.** It has no chain: the node's wallet, the Ethereum node and the pot are not in it; `./e2e.sh region-chain` has those, on a devnet, without the swap. Its Traefik has a certificate made for the run, not one your resolver issued. The member's tunnel is replaced by hand, where in production each member's agent does it. And it is one machine with one member, not a host with other things on it, which is what `preflight.sh` is for. So the steps are still ordered so that each can be checked before the next.
 
-**What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of members.
+**What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of a member whose agent is running. A machine whose agent is stopped keeps the old tunnel, which the new arrangement does not answer, and stays away until its agent is started.
 
 ## Before the day
 
@@ -20,6 +20,7 @@ Each of these is a bead; `bd show <id>` has the detail.
 | 4 | The images are built from one commit and pushed: `./build-images.sh`, then the tunnel's digest | `openpool-6hk.14` |
 | 5 | The region's redemption wallet exists, holds ETH for gas, and its key and password are backed up somewhere that is not this host | `openpool-6hk.14` |
 | 6 | Gateways have [the notice](gateway-notice.md) and the time | `openpool-6hk.14` |
+| 7 | The agent runs on every machine that is serving: `docker ps` on the machine shows `openpool-agent-…` up. The admin site cannot tell you, since a machine's "last seen" also moves when one of its runners connects (`openpool-6hk.24`). Looked at 2026-11-26: one machine was serving, its agent had been stopped for three weeks, and it has been started | `openpool-6hk.14` |
 
 ## The new files, beside the old
 

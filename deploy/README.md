@@ -17,7 +17,7 @@ Neither builds anything: they run images from a registry, by the tags in their `
 ./build-images.sh        # builds and tags seven; pushes nothing
 ```
 
-It ends by listing the tags and the `docker push` commands. The images a deployment runs:
+It ends by listing the tags and the `docker push` commands. A registry may make a repository private when an image is first pushed to it, as Docker Hub does on an account set that way; the host then cannot pull it, and `preflight.sh` says so. The images a deployment runs:
 
 | Image | What it is | Runs |
 | --- | --- | --- |
