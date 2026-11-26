@@ -33,6 +33,7 @@ type fakeNode struct {
 	auths        []string
 	sessions     map[string][]string // by app id, returned in each answer
 	discovery    string              // what GET /discovery answers; empty is an empty list
+	publicHost   string              // when set, only requests for this host are answered, as by a node with a ServiceURL
 	refuse       int                 // answer every heartbeat with this status
 }
 
@@ -51,7 +52,16 @@ func newFakeNode(t *testing.T) *fakeNode {
 		}
 		_, _ = w.Write([]byte(n.discovery))
 	})
-	n.server = httptest.NewServer(mux)
+	n.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n.mu.Lock()
+		host := n.publicHost
+		n.mu.Unlock()
+		if host != "" && req.Host != host {
+			http.Error(w, `{"error":"route not found"}`, http.StatusNotFound)
+			return
+		}
+		mux.ServeHTTP(w, req)
+	}))
 	t.Cleanup(n.server.Close)
 	return n
 }

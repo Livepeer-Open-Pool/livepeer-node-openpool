@@ -37,6 +37,12 @@ const (
 type NodeOptions struct {
 	// URL is the node's listener, on the network the edge shares with it.
 	URL string
+	// PublicURL is the node's ServiceURL: the address customers reach it at,
+	// when that is not URL. A node told its public address answers only
+	// requests for that host, as a reverse proxy passes them on; one for the
+	// address of its own listener gets "route not found". So the edge asks
+	// for that host in everything it sends the node, as the proxy does.
+	PublicURL string
 	// BootstrapSecret is the node's BootstrapSecretFile: what registers a
 	// runner with it. It never leaves that network.
 	BootstrapSecret string
@@ -55,6 +61,7 @@ type NodeOptions struct {
 type Registrar struct {
 	registry   *Registry
 	node       *url.URL
+	publicHost string // the Host the node's customers ask for; empty when it is the node's own
 	bootstrap  string
 	runnerBase string
 	version    string
@@ -124,6 +131,14 @@ func NewRegistrar(registry *Registry, opts NodeOptions) (*Registrar, error) {
 	if opts.BootstrapSecret == "" {
 		return nil, fmt.Errorf("the node's bootstrap secret is required")
 	}
+	publicHost := ""
+	if opts.PublicURL != "" {
+		public, err := absoluteHTTP(opts.PublicURL)
+		if err != nil {
+			return nil, fmt.Errorf("the node's public address: %w", err)
+		}
+		publicHost = public.Host
+	}
 	if opts.Version == "" {
 		opts.Version = "openpool-edge"
 	}
@@ -133,6 +148,7 @@ func NewRegistrar(registry *Registry, opts NodeOptions) (*Registrar, error) {
 	return &Registrar{
 		registry:   registry,
 		node:       node,
+		publicHost: publicHost,
 		bootstrap:  opts.BootstrapSecret,
 		runnerBase: strings.TrimRight(runnerBase.String(), "/"),
 		version:    opts.Version,
@@ -324,6 +340,9 @@ func (n *Registrar) post(ctx context.Context, path, auth string, body any) (node
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if n.publicHost != "" {
+		req.Host = n.publicHost
+	}
 	req.Header.Set("Authorization", auth)
 	res, err := n.client.Do(req)
 	if err != nil {
@@ -398,6 +417,9 @@ func (n *Registrar) refreshPrices(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	if n.publicHost != "" {
+		req.Host = n.publicHost
+	}
 	res, err := n.client.Do(req)
 	if err != nil {
 		n.log.Warn("the node's discovery did not answer; runners keep the prices last read", "err", err)
@@ -405,7 +427,8 @@ func (n *Registrar) refreshPrices(ctx context.Context) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		n.log.Warn("the node's discovery answered with an error; runners keep the prices last read", "status", res.StatusCode)
+		n.log.Warn("the node's discovery answered with an error; runners keep the prices last read, and a session of a runner with no price is booked as worth nothing. If the node has a ServiceURL, OPENPOOL_EDGE_NODE_PUBLIC_URL must be the same address",
+			"status", res.StatusCode)
 		return
 	}
 	var entries []struct {

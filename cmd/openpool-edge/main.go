@@ -70,6 +70,7 @@ func run(log *slog.Logger) error {
 
 	registrar, err := edge.NewRegistrar(registry, edge.NodeOptions{
 		URL:             cfg.NodeURL,
+		PublicURL:       cfg.NodePublicURL,
 		BootstrapSecret: cfg.BootstrapSecret,
 		RunnerBaseURL:   cfg.RunnerURL,
 		Version:         "openpool-edge",

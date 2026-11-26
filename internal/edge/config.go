@@ -35,6 +35,10 @@ type Config struct {
 	// it, and BootstrapSecret the node's BootstrapSecretFile.
 	NodeURL         string
 	BootstrapSecret string
+	// NodePublicURL is the node's ServiceURL, when customers reach it at
+	// another address than NodeURL: behind a reverse proxy, always. The node
+	// then answers only requests for that host.
+	NodePublicURL string
 	// RunnerURL is RunnerListen as the node reaches it. The node must be
 	// allowed to call it: its RunnerGrants names this address.
 	RunnerURL string
@@ -106,6 +110,7 @@ func ConfigFromEnv() (Config, error) {
 		HeartbeatInterval: duration("HEARTBEAT_INTERVAL", defaultHeartbeatInterval),
 		HeartbeatTTL:      duration("HEARTBEAT_TTL", defaultHeartbeatTTL),
 		NodeURL:           httpURL("NODE_URL", true),
+		NodePublicURL:     httpURL("NODE_PUBLIC_URL", false),
 		BootstrapSecret:   get("BOOTSTRAP_SECRET", "", true),
 		RunnerURL:         httpURL("RUNNER_URL", true),
 		NodeMetricsURL:    httpURL("NODE_METRICS_URL", false),

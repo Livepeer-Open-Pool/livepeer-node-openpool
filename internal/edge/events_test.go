@@ -475,6 +475,41 @@ func TestTheRegistrarReadsWhatTheNodeAdvertisesEachRunnerAt(t *testing.T) {
 	require.Nil(t, prices[free], "a runner the node advertises no price for is worth nothing, as off-chain")
 }
 
+// A node behind a reverse proxy is told its public address, and from then on
+// answers only requests for that host. Asked for its own listener's address
+// it says "route not found": the edge would register no runner with it, and
+// read no price, booking every session as worth nothing.
+func TestBehindAReverseProxyTheNodeIsAskedForByItsPublicHost(t *testing.T) {
+	r, admitter, _, _ := newEventRegistry(t, 4412)
+	node := newFakeNode(t)
+	node.publicHost = "orch.example:8443"
+	runner := admitAs(t, r, admitter, StateActive, nil)
+	node.discovery = fmt.Sprintf(`[{"address":"https://orch.example:8443","runners":[
+		{"url":"https://orch.example:8443/apps/%s/app","app":"echo","price_info":{"price":500000000000,"currency":"wei","unit":"fixed"}}]}]`, runner)
+	price := func() *weiPrice {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.runners[runner].weiPrice
+	}
+
+	// Not told the node's public address, the edge gets nowhere with it.
+	untold := newTestRegistrar(t, r, node)
+	untold.Beat(context.Background())
+	require.False(t, untold.Registered())
+	require.Nil(t, price())
+
+	told, err := NewRegistrar(r, NodeOptions{URL: node.server.URL, PublicURL: "https://orch.example:8443/", BootstrapSecret: node.bootstrap,
+		RunnerBaseURL: "http://edge:8946/", Logger: quiet()})
+	require.NoError(t, err)
+	told.Beat(context.Background())
+	require.True(t, told.Registered())
+	require.NotNil(t, price())
+	require.Equal(t, "500000000000", price().wei.String())
+
+	_, err = NewRegistrar(r, NodeOptions{URL: node.server.URL, PublicURL: "orch.example", BootstrapSecret: node.bootstrap, RunnerBaseURL: "http://edge:8946/"})
+	require.ErrorContains(t, err, "the node's public address")
+}
+
 func TestRequestsTheNodeSendsAreMeasuredAsTheyPass(t *testing.T) {
 	sink := &published{}
 	emitter := NewEmitter(sink, "0xorch", nil, quiet())
