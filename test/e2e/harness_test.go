@@ -3,11 +3,20 @@ package e2e
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,11 +64,71 @@ func (h *harness) repoRoot() string {
 // run runs a command to its end and fails the test with its output if it fails.
 func (h *harness) run(dir, name string, args ...string) string {
 	h.t.Helper()
+	return h.runWith(nil, dir, name, args...)
+}
+
+// runWith is run with more in the command's environment. It returns what
+// the command wrote to its standard output; what it wrote to its standard
+// error is shown only if it fails.
+func (h *harness) runWith(env []string, dir, name string, args ...string) string {
+	h.t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	require.NoError(h.t, err, "%s %s:\n%s", name, strings.Join(args, " "), out)
+	cmd.Env = append(os.Environ(), env...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	require.NoError(h.t, err, "%s %s:\n%s%s", name, strings.Join(args, " "), out, stderr.String())
 	return strings.TrimSpace(string(out))
+}
+
+// tlsFront is the reverse proxy an operator puts in front of the node: it
+// serves HTTPS on the address customers use and passes each request on with
+// the host it was asked for, as Traefik does. Its certificate is signed by an
+// authority made for the run, whose certificate is written to a file for the
+// programs that are to trust it: nothing in the run skips certificate checks.
+func (h *harness) tlsFront(host string, port int, upstream string) (caFile string, roots *x509.CertPool) {
+	h.t.Helper()
+	newKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(h.t, err)
+		return key
+	}
+	caKey, leafKey := newKey(), newKey()
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Open Pool end-to-end run"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	require.NoError(h.t, err)
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: host},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses: []net.IP{net.ParseIP(host)},
+	}, caTemplate, &leafKey.PublicKey, caKey)
+	require.NoError(h.t, err)
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	caFile = h.file("secrets/ca.pem", string(caPEM))
+	roots = x509.NewCertPool()
+	require.True(h.t, roots.AppendCertsFromPEM(caPEM))
+
+	target, err := url.Parse(upstream)
+	require.NoError(h.t, err)
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+		r.SetXForwarded()
+	}}
+	listener, err := tls.Listen("tcp", fmt.Sprintf("%s:%d", host, port), &tls.Config{
+		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}},
+	})
+	require.NoError(h.t, err)
+	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = server.Serve(listener) }()
+	h.t.Cleanup(func() { _ = server.Close() })
+	return caFile, roots
 }
 
 func (h *harness) docker(args ...string) { h.t.Helper(); h.run(h.dir, "docker", args...) }

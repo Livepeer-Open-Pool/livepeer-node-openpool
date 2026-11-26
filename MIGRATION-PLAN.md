@@ -142,6 +142,8 @@ Outside the epic: `openpool-iim` (the sites' icons) and `openpool-7pr` (a file p
 
 Step 2 as built (`./e2e.sh`, `test/e2e`). The devnet is Livepeer's own image of a private chain with the protocol on it, the one go-livepeer's tests use. Three things about it are the harness's to make up for, and none is true of Arbitrum One: its Ethereum node is older than the `finalized` block tag, so a proxy in the harness answers that tag with the latest block; nobody starts its rounds, so the harness does; and its contracts are older than some of what `livepeer chain orchestrator register` reads, so the harness registers the orchestrator by calling the contracts. The node, the signer, the edge and the pool service run as they would in production, the node with a redemption wallet that is not the orchestrator's account. What the run found is in two places: the edge now gets its price table back within ten seconds of starting, not a minute; and a redemption sent as a round turns over is lost, which is [given up](docs/architecture.md#what-is-given-up) knowingly and followed up in `openpool-6hk.22`.
 
+Step 3 as built. You asked that I run a test gateway rather than wait for one of yours, so `./e2e.sh` has two customers. One is written out in the test, request by request, to show the exchange. The other is Livepeer's published gateway SDK (`livepeer-gateway` 1.0.0 from PyPI, `test/e2e/gateway_client.py`), given its signer's address and the app's name and nothing else: it finds the member's runner through the signer's `/discover-orchestrators`, pays and is answered. The node is behind HTTPS in that run and every certificate is checked. What it does not show is one of your own gateways; if one of them does more than the SDK does, that is still worth a run against `./e2e.sh keep-logs`.
+
 The edge is the only substantial new code. The tunnel's server side exists in the fork already (`ai/runner/live_runner_tunnel.go`, about 180 lines) and is ported, not written.
 
 ## Settings to get right
@@ -152,6 +154,7 @@ The edge is the only substantial new code. The tunnel's server side exists in th
 - **`Listen` and `MetricsListen` need the `unsafe@` prefix** to bind inside a container. The metrics port stays on the inner network; the edge reads it.
 - **`RunnerGrants`** names the inner network, or the node refuses to call the edge.
 - **`ServiceURL`** is the public HTTPS address. `RunnerServiceURL` stays unset: members' apps reach the node from outside.
+- **A node with a `ServiceURL` answers only requests for that host.** Traefik passes the host on, which is its default. The edge reaches the node on the inner network and is told the same address, `OPENPOOL_EDGE_NODE_PUBLIC_URL`, so that it asks for that host too. Left out, the node answers the edge `route not found`: no runner is registered and no price is read. The end-to-end run found this, and runs this way.
 
 ## The swap
 
@@ -177,11 +180,12 @@ To go back: start the previous compose file with the previous `.env`. The old or
 
 ## What gateways are told
 
-To be written in step 4 and checked in step 3. The gateways already pay through `livepeer signer` and find runners through its `/discover-orchestrators`, so the notice is short:
+To be written in step 4. Checked in step 3 with Livepeer's gateway SDK: a gateway that is given its signer's address and the app's name needs nothing changed. The gateways already pay through `livepeer signer` and find runners through its `/discover-orchestrators`, so the notice is short:
 
 1. From the stated time, `orch-eu-central.open-pool.com` serves a certificate an authority signed. Anything that was told to skip certificate checking for it no longer needs to.
 2. Sessions open at the time of the swap end.
 3. For anyone who called them directly: `/pool/{app}/…` and the `apps` list in discovery are gone. Take the runners discovery lists for the app's name.
+4. The signer's `Orchestrators` (or its discovery webhook) names `https://orch-eu-central.open-pool.com`, and its price limits (`MaxHourlyPrice`, `MaxFixedPrice`) and ticket limits (`MaxTicketEV`, `MaxBatchEV`) must admit the pool's prices and the ticket size chosen in `openpool-6hk.13`. The run sets the two ticket limits to the ticket's size; what a signer does with a smaller limit is livepeer/node's documented behaviour and was not tried here.
 
 ## Not in this plan
 

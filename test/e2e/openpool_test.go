@@ -4,6 +4,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,6 +28,10 @@ import (
 // redpandaImage is the Kafka the run starts.
 const redpandaImage = "redpandadata/redpanda:v26.2.3"
 
+// gatewaySDK is Livepeer's gateway SDK as published: what a customer's
+// gateway is built on.
+const gatewaySDK = "livepeer-gateway==1.0.0"
+
 // TestOpenPool runs a whole pool on this machine and takes one member from
 // signing up to being paid:
 //
@@ -36,16 +41,18 @@ const redpandaImage = "redpandadata/redpanda:v26.2.3"
 //	Kafka                       the edge's events, read by the pool service
 //	the pool service            with a funded payout wallet, reading the pot from the chain
 //	a member's machine          the agent's real image, which starts the app and its tunnel with Docker
+//	a reverse proxy             HTTPS in front of the node, as an operator runs one
 //	a customer                  a livepeer signer with a deposit, paying with real tickets
+//	a gateway                   Livepeer's published gateway SDK, doing the same unchanged
 //
 // Nothing in it is stubbed: the member signs with a real key, the machine
 // registers through the real tunnel, the pool's test of it goes through the
 // edge, the customer finds the app through the signer and pays the node,
 // the node redeems the ticket on the chain, the pool service reads that
 // redemption from the chain, and the payout is a transaction the member's
-// balance shows.
+// balance shows. Every certificate is checked.
 //
-// It needs Docker and takes several minutes, so it runs only when asked to:
+// It needs Docker and uv, and takes several minutes, so it runs only when asked to:
 //
 //	./e2e.sh        (or: OPENPOOL_E2E=1 go test ./test/e2e -run TestOpenPool -v -timeout 30m)
 func TestOpenPool(t *testing.T) {
@@ -61,6 +68,7 @@ func TestOpenPool(t *testing.T) {
 	// What everything listens on.
 	const (
 		nodePort, nodeMetricsPort             = 18935, 18936
+		nodePublicPort                        = 18443
 		signerPort, signerMetricsPort         = 18937, 18938
 		edgePort, edgeRunnerPort, edgeAdmPort = 18945, 18946, 18947
 		poolPort, kafkaPort                   = 18090, 19092
@@ -71,7 +79,8 @@ func TestOpenPool(t *testing.T) {
 		topic                                 = "openpool-e2e"
 		appName                               = "echo"
 	)
-	nodeURL := fmt.Sprintf("http://127.0.0.1:%d", nodePort)
+	nodeURL := fmt.Sprintf("http://127.0.0.1:%d", nodePort)             // the node's own listener, for the edge
+	nodePublicURL := fmt.Sprintf("https://%s:%d", host, nodePublicPort) // what customers are given
 	nodeMetrics := fmt.Sprintf("http://127.0.0.1:%d", nodeMetricsPort)
 	signerURL := fmt.Sprintf("http://127.0.0.1:%d", signerPort)
 	edgeURL := fmt.Sprintf("http://%s:%d", host, edgePort) // members' machines connect here
@@ -100,6 +109,9 @@ func TestOpenPool(t *testing.T) {
 	tunnelImage := h.digestOf(tunnelRepo+":e2e", tunnelRepo)
 	h.docker("pull", "-q", "mendhak/http-https-echo:latest")
 	echoImage := h.digestOf("mendhak/http-https-echo:latest", "mendhak/http-https-echo")
+	// The gateway SDK is fetched now, so that starting it later takes a moment.
+	gateway := []string{"run", "--no-project", "--python", "3.12", "--with", gatewaySDK, "python"}
+	h.logf("gateway SDK: livepeer-gateway %s", h.run(root, "uv", append(gateway, "-c", `from importlib.metadata import version; print(version("livepeer-gateway"))`)...))
 
 	h.step("starting Kafka and the Livepeer devnet")
 	h.container("openpool-e2e-kafka", "-p", fmt.Sprintf("127.0.0.1:%d:%d", kafkaPort, kafkaPort), redpandaImage,
@@ -145,7 +157,13 @@ func TestOpenPool(t *testing.T) {
 	onChain := fmt.Sprintf("Network = \"devnet\"\nChainID = %s\nController = %q\nRPCURLFile = %q\nKeystorePasswordFile = %q\nWeiPerUSD = %q\n",
 		chain.id, chain.controller.Hex(), rpcFile, password, weiPerUSD)
 
-	h.step("starting livepeer/node, on-chain")
+	// The node serves plain HTTP on loopback and says its address is the
+	// HTTPS one in front of it, as livepeer/node's guide has an operator do.
+	// It then answers only requests for that host: the proxy's, and the
+	// edge's, which is told the address too.
+	h.step("starting livepeer/node, on-chain, behind a reverse proxy")
+	caFile, roots := h.tlsFront(host, nodePublicPort, nodeURL)
+	trustRun := []string{"SSL_CERT_FILE=" + caFile}
 	nodeConfig := h.file("node.toml", onChain+fmt.Sprintf(`
 DataDir = %q
 Listen = "127.0.0.1:%d"
@@ -159,7 +177,7 @@ KeystoreFile = %q
 OrchestratorAddress = %q
 TicketFaceValue = %q
 TicketWinProb = %q
-`, filepath.Join(h.dir, "node-data"), nodePort, nodeMetricsPort, nodeURL, h.file("secrets/bootstrap", bootstrapSecret),
+`, filepath.Join(h.dir, "node-data"), nodePort, nodeMetricsPort, nodePublicURL, h.file("secrets/bootstrap", bootstrapSecret),
 		nodeWallet.keystore, orch.address.Hex(), ticketValue, allButSure))
 	h.process("node", nil, livepeer, "orchestrator", "--config", nodeConfig)
 	h.eventually("the node to be ready to take payments", 2*time.Minute, func() bool { return h.status(nodeMetrics+"/readyz") == 200 })
@@ -171,14 +189,16 @@ Listen = "127.0.0.1:%d"
 MetricsListen = "127.0.0.1:%d"
 KeystoreFile = %q
 Orchestrators = [%q]
-DiscoveryGrants = ["127.0.0.1:%d"]
+DiscoveryGrants = ["%s:%d"]
 DiscoveryRefreshInterval = "2s"
 MaxHourlyPrice = "36"
 MaxFixedPrice = "1"
 MaxTicketEV = %q
 MaxBatchEV = %q
-`, filepath.Join(h.dir, "signer-data"), signerPort, signerMetricsPort, signer.keystore, nodeURL, nodePort, ticketValue, ticketValue))
-	h.process("signer", nil, livepeer, "signer", "--config", signerConfig)
+`, filepath.Join(h.dir, "signer-data"), signerPort, signerMetricsPort, signer.keystore, nodePublicURL, host, nodePublicPort, ticketValue, ticketValue))
+	// The signer reads the node's discovery at its public address, and
+	// trusts the run's certificate authority to do so.
+	h.process("signer", trustRun, livepeer, "signer", "--config", signerConfig)
 	h.eventually("the signer to be ready to pay", 2*time.Minute, func() bool {
 		return h.status(fmt.Sprintf("http://127.0.0.1:%d/readyz", signerMetricsPort)) == 200
 	})
@@ -244,7 +264,7 @@ MaxBatchEV = %q
 		fmt.Sprintf("OPENPOOL_EDGE_ADMIN_LISTEN=127.0.0.1:%d", edgeAdmPort),
 		"OPENPOOL_EDGE_PUBLIC_URL=" + edgeURL, "OPENPOOL_EDGE_RUNNER_URL=" + edgeRunners,
 		"OPENPOOL_EDGE_ADMIT_URL=" + poolURL + "/v1/orchestrator/admit", "OPENPOOL_EDGE_POOL_SECRET=" + poolSecret,
-		"OPENPOOL_EDGE_NODE_URL=" + nodeURL, "OPENPOOL_EDGE_BOOTSTRAP_SECRET=" + bootstrapSecret, "OPENPOOL_EDGE_NODE_METRICS_URL=" + nodeMetrics,
+		"OPENPOOL_EDGE_NODE_URL=" + nodeURL, "OPENPOOL_EDGE_NODE_PUBLIC_URL=" + nodePublicURL, "OPENPOOL_EDGE_BOOTSTRAP_SECRET=" + bootstrapSecret, "OPENPOOL_EDGE_NODE_METRICS_URL=" + nodeMetrics,
 		"OPENPOOL_EDGE_ORCH_ADDRESS=" + orch.address.Hex(),
 		fmt.Sprintf("OPENPOOL_EDGE_KAFKA_BROKERS=127.0.0.1:%d", kafkaPort), "OPENPOOL_EDGE_KAFKA_TOPIC=" + topic,
 	}, edgeBin)
@@ -354,7 +374,7 @@ MaxBatchEV = %q
 		}
 		return appURL != ""
 	})
-	require.Equal(t, nodeURL+"/apps/"+runners.Runners[0].RunnerID+"/app", appURL, "the node advertises the member's runner under the id the pool knows it by")
+	require.Equal(t, nodePublicURL+"/apps/"+runners.Runners[0].RunnerID+"/app", appURL, "the node advertises the member's runner under the id the pool knows it by, at its public address")
 
 	// The node redeems a winning ticket some forty blocks after it was made,
 	// and a devnet round is only a little longer than that. Two things
@@ -403,7 +423,7 @@ MaxBatchEV = %q
 		}
 		return false
 	})
-	customer := &http.Client{Timeout: time.Minute}
+	customer := &http.Client{Timeout: time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 	request := func(headers map[string]string) (int, []byte) {
 		t.Helper()
 		req, err := http.NewRequest("POST", appURL+"/hello?from=a-customer", strings.NewReader(`{"prompt":"hi"}`))
@@ -450,9 +470,27 @@ MaxBatchEV = %q
 	require.Equal(t, "a-customer", answer.Query["from"])
 	require.Equal(t, "hi", answer.JSON["prompt"])
 
+	// A gateway built on Livepeer's SDK does the same with nothing of Open
+	// Pool's in it: told its signer and the app, it finds the runner, pays
+	// and is answered. This is what a customer's gateway is.
+	h.step("a gateway built on Livepeer's SDK pays for a request")
+	var viaSDK struct {
+		Orchestrator string
+		Runner       struct{ URL, App string }
+		Answer       struct {
+			Path string
+			JSON map[string]string `json:"json"`
+		}
+	}
+	sdkOut := h.runWith(trustRun, root, "uv", append(gateway, filepath.Join(root, "test", "e2e", "gateway_client.py"), signerURL, appName)...)
+	require.NoError(t, json.Unmarshal([]byte(sdkOut), &viaSDK), sdkOut)
+	require.Equal(t, nodePublicURL, viaSDK.Orchestrator)
+	require.Equal(t, appURL, viaSDK.Runner.URL)
+	require.Equal(t, "hi from the gateway SDK", viaSDK.Answer.JSON["prompt"], sdkOut)
+
 	// What the edge published about the session reached the pool through
 	// Kafka and became the member's earnings.
-	h.step("the pool books the member's fee")
+	h.step("the pool books the member's fees")
 	var earnings struct {
 		Earnings []struct {
 			Round    int64
@@ -463,12 +501,11 @@ MaxBatchEV = %q
 	}
 	h.eventually("the member's earnings", time.Minute, func() bool {
 		pool.call("GET", "/me/earnings", memberToken, nil, &earnings)
-		return len(earnings.Earnings) == 1 && earnings.Earnings[0].FeeWei != "0"
+		// Two requests of one cent, at a thousand dollars an ETH.
+		return len(earnings.Earnings) == 1 && earnings.Earnings[0].FeeWei == "20000000000000"
 	})
 	require.Equal(t, appName, earnings.Earnings[0].App)
-	require.Equal(t, 1, earnings.Earnings[0].Sessions)
-	// One cent at a thousand dollars an ETH.
-	require.Equal(t, "10000000000000", earnings.Earnings[0].FeeWei)
+	require.Equal(t, 2, earnings.Earnings[0].Sessions)
 
 	feeRound := earnings.Earnings[0].Round
 	batch := func() window {
@@ -480,29 +517,31 @@ MaxBatchEV = %q
 		t.Fatalf("no payout window holds round %d", feeRound)
 		return window{}
 	}
-	require.Equal(t, feeRound, batch().FirstRound, "the fee is booked in the round the customer called in, the window's first")
+	require.Equal(t, feeRound, batch().FirstRound, "the fees are booked in the round the customers called in, the window's first")
 
-	// The node redeems the ticket on the chain, from its own wallet, for the
-	// orchestrator. The node says nothing of it: the pool service reads it
-	// from the chain.
-	h.step("the node redeems the ticket and the pool service reads it from the chain")
+	// The node redeems each request's ticket on the chain, from its own
+	// wallet, for the orchestrator. The node says nothing of it: the pool
+	// service reads it from the chain.
+	h.step("the node redeems the tickets and the pool service reads them from the chain")
 	ticketPaid := crypto.Keccak256Hash([]byte("WinningTicketTransfer(address,address,uint256)"))
 	var redemptions []types.Log
-	h.eventually("the redemption on the chain", 4*time.Minute, func() bool {
+	h.eventually("both redemptions on the chain", 4*time.Minute, func() bool {
 		redemptions, err = chain.eth.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: big.NewInt(0), Addresses: []ethcommon.Address{chain.broker},
 			Topics: [][]ethcommon.Hash{{ticketPaid}, nil, {ethcommon.BytesToHash(orch.address.Bytes())}}})
 		require.NoError(t, err)
-		return len(redemptions) > 0
+		return len(redemptions) >= 2
 	})
-	require.Len(t, redemptions, 1)
-	require.Equal(t, ticketValue, new(big.Int).SetBytes(redemptions[0].Data).String())
-	require.Equal(t, signer.address, ethcommon.BytesToAddress(redemptions[0].Topics[1].Bytes()), "the customer's signer paid it")
-	redeemTx, _, err := chain.eth.TransactionByHash(ctx, redemptions[0].TxHash)
-	require.NoError(t, err)
-	redeemer, err := types.Sender(types.LatestSignerForChainID(chain.id), redeemTx)
-	require.NoError(t, err)
-	require.Equal(t, nodeWallet.address, redeemer, "the node redeems from its own wallet, not the orchestrator's")
-	h.logf("redeemed: transaction %s moved %s wei to the orchestrator", redemptions[0].TxHash.Hex(), ticketValue)
+	require.Len(t, redemptions, 2)
+	for _, redemption := range redemptions {
+		require.Equal(t, ticketValue, new(big.Int).SetBytes(redemption.Data).String())
+		require.Equal(t, signer.address, ethcommon.BytesToAddress(redemption.Topics[1].Bytes()), "the customer's signer paid it")
+		redeemTx, _, err := chain.eth.TransactionByHash(ctx, redemption.TxHash)
+		require.NoError(t, err)
+		redeemer, err := types.Sender(types.LatestSignerForChainID(chain.id), redeemTx)
+		require.NoError(t, err)
+		require.Equal(t, nodeWallet.address, redeemer, "the node redeems from its own wallet, not the orchestrator's")
+		h.logf("redeemed: transaction %s moved %s wei to the orchestrator", redemption.TxHash.Hex(), ticketValue)
+	}
 
 	// The window's rounds end, it is closed with what the node redeemed in
 	// it as its pot, the operator approves, and the pool pays the member
@@ -510,7 +549,7 @@ MaxBatchEV = %q
 	h.step("the window closes and the operator approves the payout")
 	h.eventually("the payout window to close", 5*time.Minute, func() bool { return batch().Status != "open" })
 	require.Equal(t, "ready", batch().Status, "a window with a pot and a member who earned waits for approval")
-	require.Equal(t, ticketValue, batch().PotWei, "the pot is the ticket the node redeemed, counted once")
+	require.Equal(t, "20000000000000000", batch().PotWei, "the pot is the two tickets the node redeemed, each counted once")
 	batchID := batch().ID
 	pool.call("POST", "/admin/batches/"+batchID+"/approve", admin, nil, nil)
 	var detail struct {
@@ -533,10 +572,10 @@ MaxBatchEV = %q
 	require.Len(t, detail.Items, 1)
 	require.Equal(t, strings.ToLower(memberAddress.Hex()), strings.ToLower(detail.Items[0].Address))
 	require.Equal(t, "confirmed", detail.Items[0].Status)
-	// The pot was one ticket of 0.01 ETH. The pool keeps 15%; the member,
+	// The pot was two tickets of 0.01 ETH. The pool keeps 15%; the member,
 	// the only one who earned, gets the rest.
-	require.Equal(t, "8500000000000000", detail.Items[0].AmountWei)
-	require.Equal(t, "8500000000000000", chain.balance(memberAddress).String(), "what the member's address holds is what the pool paid it")
+	require.Equal(t, "17000000000000000", detail.Items[0].AmountWei)
+	require.Equal(t, "17000000000000000", chain.balance(memberAddress).String(), "what the member's address holds is what the pool paid it")
 	h.logf("paid: transaction %s sent %s wei to %s", detail.Items[0].TxHash, detail.Items[0].AmountWei, memberAddress.Hex())
 
 	var payouts struct {
@@ -559,7 +598,7 @@ MaxBatchEV = %q
 		return h.dockerOutput("ps", "--all", "--quiet", "--filter", "label=com.docker.compose.project="+project) == ""
 	})
 	h.eventually("the node to stop advertising the runner", time.Minute, func() bool {
-		res, err := http.Get(nodeURL + "/discovery")
+		res, err := customer.Get(nodePublicURL + "/discovery")
 		if err != nil {
 			return false
 		}

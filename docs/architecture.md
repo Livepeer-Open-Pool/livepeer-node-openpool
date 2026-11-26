@@ -140,7 +140,7 @@ A runner on probation or suspended is simply not in the list. livepeer/node alre
 
 ## What each party notices
 
-**A gateway** that finds runners through `livepeer signer`: the orchestrator's certificate is now one it can check, and nothing else. The `/pool/{app}` addresses and the `apps` list in discovery are gone; a gateway that used them picks from the runners instead.
+**A gateway** that finds runners through `livepeer signer`: the orchestrator's certificate is now one it can check, and nothing else. This is run, not supposed: `./e2e.sh` has Livepeer's published gateway SDK (`livepeer-gateway` 1.0.0), told only its signer's address and the app's name, find the member's runner, pay and be answered, with certificate checking on. The `/pool/{app}` addresses and the `apps` list in discovery are gone; a gateway that used them picks from the runners instead.
 
 **A member:** nothing to do. The agent fetches a new compose file naming a new tunnel image, as it does for any change. Their runners are away for about a minute at the swap and come back through a test.
 

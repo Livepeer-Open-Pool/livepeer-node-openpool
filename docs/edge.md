@@ -20,7 +20,7 @@
 Every part the pool service needs is there, and they have run together, twice over:
 
 - `make node-check` starts the real pool service as a process beside the livepeer/node release that `NODE_VERSION` names and the edge, and takes a member from applying, through being tested, serving a customer's request and being suspended and reinstated, to a payout batch approved for them (`internal/edge/contract_test.go`). That run has no chain: the round and the price in wei are the test's, and the redeemed ticket is uploaded.
-- `./e2e.sh` runs the edge as its own program beside the same node on a Livepeer devnet, with real payments: a member's machine joins through the agent's real image, a customer finds the app through a `livepeer signer` and pays the node with a ticket, the node redeems it on the chain from its own wallet, the pool service reads that from the chain, and the member is paid (`test/e2e/openpool_test.go`).
+- `./e2e.sh` runs the edge as its own program beside the same node on a Livepeer devnet, with real payments and the node behind HTTPS as an operator runs it: a member's machine joins through the agent's real image, two customers find the app through a `livepeer signer` and pay the node with tickets, one of them Livepeer's published gateway SDK, the node redeems the tickets on the chain from its own wallet, the pool service reads that from the chain, and the member is paid (`test/e2e/openpool_test.go`).
 
 What is left before a region can run on the edge is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the deployment files, and the swap.
 
@@ -136,6 +136,7 @@ From `OPENPOOL_EDGE_*` environment variables. Any of them can be given as `<NAME
 | `OPENPOOL_EDGE_POOL_SECRET` | yes | | The secret the edge and the pool service share: `OPENPOOL_POOL_SECRET` there |
 | `OPENPOOL_EDGE_ADMIT_TIMEOUT` | | `5s` | How long the webhook may take before the registration is refused |
 | `OPENPOOL_EDGE_NODE_URL` | yes | | livepeer/node's listener, on the network the edge shares with it |
+| `OPENPOOL_EDGE_NODE_PUBLIC_URL` | behind a reverse proxy | the node's listener | The node's `ServiceURL`: the address customers reach it at. A node that has one answers only requests for that host, so the edge asks for it in everything it sends to `OPENPOOL_EDGE_NODE_URL`, as the proxy does. Without it, behind a proxy, the node answers the edge `route not found`: no runner is registered with it and no price is read |
 | `OPENPOOL_EDGE_BOOTSTRAP_SECRET` | yes | | The node's bootstrap secret. It is sent only to `OPENPOOL_EDGE_NODE_URL` |
 | `OPENPOOL_EDGE_RUNNER_URL` | yes | | `OPENPOOL_EDGE_RUNNER_LISTEN` as the node reaches it |
 | `OPENPOOL_EDGE_NODE_METRICS_URL` | | | The node's `MetricsListen`, where the round is read. Leave empty with no chain |
