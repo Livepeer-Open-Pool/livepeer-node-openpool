@@ -1,0 +1,70 @@
+# Runs `make check`, the same command people and agents run locally, on every
+# push to a branch, in two jobs side by side: Go, and the sites.
+#
+# It runs on the operator's Xode runners, as the organisation's other
+# repositories do. They take pushes and manual runs and refuse pull_request
+# events, so a pull request shows the check of its branch's last commit. Each
+# job gets a fresh worker with Git, curl, sudo and Docker, so the job installs
+# the rest. Actions are pinned by commit.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: make go-check
+    runs-on: xode-linux-x64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A worker has no make, no C compiler (the pool service uses SQLite
+      # through cgo) and no tool cache for the setup actions to install into.
+      - name: Prepare the worker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y make gcc libc6-dev
+          sudo mkdir -p "$RUNNER_TOOL_CACHE"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TOOL_CACHE"
+      # No cache: a worker keeps nothing between jobs.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make go-check
+
+  web:
+    name: make web-check
+    runs-on: xode-linux-x64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the worker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y make
+          sudo mkdir -p "$RUNNER_TOOL_CACHE"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TOOL_CACHE"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      # The same pnpm as web/package.json's packageManager field.
+      - run: npm install --global pnpm@10.33.2
+      - run: make web-deps
+      # The browser the component tests run in, at the version the lockfile's
+      # Playwright pins, with the libraries it needs.
+      - run: pnpm -C web/packages/ui exec playwright install --with-deps --only-shell chromium
+      - run: make web-check

@@ -12,3 +12,4 @@ openpool-compose.key
 .dolt/
 .beads-credential-key
 .beads/proxieddb/
+/bin/
