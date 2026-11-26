@@ -1,12 +1,9 @@
 package e2e
 
 import (
-	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -49,12 +46,10 @@ func TestRegionFiles(t *testing.T) {
 	h := newHarness(t)
 	root := h.repoRoot()
 	const (
-		orchHost, apiHost = "orch.region.test", "api.region.test"
-		traefikImage      = "traefik:v3.6"
-		traefikNetwork    = "openpool-e2e-traefik"
-		traefikPort       = 18444
-		echoImage         = "mendhak/http-https-echo:latest"
-		adminEmail        = "ops@open-pool.test"
+		orchHost, apiHost = regionOrchHost, regionAPIHost
+		traefikNetwork    = regionTraefikNetwork
+		echoImage         = regionEchoImage
+		adminEmail        = regionAdminEmail
 		appName           = "echo"
 	)
 
@@ -68,34 +63,7 @@ func TestRegionFiles(t *testing.T) {
 	// that calls them checks it: the tunnel command, the customer, and the
 	// calls this test makes as the sites would.
 	h.step("starting Traefik")
-	signed := h.newAuthority(orchHost, apiHost)
-	// The test's calls are a customer's and the sites': they ask for the
-	// region's names, check the certificate, and are taken to Traefik.
-	transport := http.DefaultTransport.(*http.Transport)
-	transport.TLSClientConfig = &tls.Config{RootCAs: signed.roots, MinVersion: tls.VersionTLS12}
-	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", traefikPort))
-	}
-	certificate, key := signed.pem(t)
-	traefikDir := filepath.Join(h.dir, "traefik")
-	require.NoError(t, os.MkdirAll(traefikDir, 0o755))
-	for name, content := range map[string][]byte{
-		"cert.pem": certificate, "key.pem": key,
-		"dynamic.yml": []byte("tls:\n  stores:\n    default:\n      defaultCertificate:\n        certFile: /etc/traefik-run/cert.pem\n        keyFile: /etc/traefik-run/key.pem\n"),
-	} {
-		require.NoError(t, os.WriteFile(filepath.Join(traefikDir, name), content, 0o644)) //nolint:gosec // a certificate made for this run, read by Traefik's container
-	}
-	_ = exec.Command("docker", "network", "create", traefikNetwork).Run()
-	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", traefikNetwork).Run() })
-	socket := "/var/run/docker.sock"
-	if path, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok {
-		socket = path
-	}
-	h.container("openpool-e2e-traefik", "--network", traefikNetwork, "--network-alias", orchHost, "--network-alias", apiHost,
-		"-p", fmt.Sprintf("127.0.0.1:%d:443", traefikPort),
-		"-v", socket+":/var/run/docker.sock:ro", "-v", traefikDir+":/etc/traefik-run:ro", traefikImage,
-		"--providers.docker=true", "--providers.docker.exposedbydefault=false", "--providers.file.filename=/etc/traefik-run/dynamic.yml",
-		"--entrypoints.websecure.address=:443", "--log.level=INFO")
+	signed := h.startTraefik()
 
 	// The region's directory, as an operator makes it: the two compose
 	// files as they are in the repository, .env.example filled in, and the
@@ -238,7 +206,6 @@ func TestRegionFiles(t *testing.T) {
 	// to skip checking the certificate: its heartbeats and its tunnel go
 	// through Traefik to the edge. The only thing added for the run is the
 	// authority to trust, which a real machine has for a real certificate.
-	require.NoError(t, os.Chmod(signed.caFile, 0o644)) //nolint:gosec // a certificate, not a key
 	h.container("openpool-e2e-app", "--network", traefikNetwork, "--network-alias", "member-app", echoImage)
 	h.container("openpool-e2e-tunnel", "--network", traefikNetwork, "-v", signed.caFile+":/ca.pem:ro", "-e", "SSL_CERT_FILE=/ca.pem",
 		"--entrypoint", "/usr/local/bin/livepeer_runner_tunnel", "openpool-tunnel:e2e-region",
