@@ -157,7 +157,10 @@ type Options struct {
 	OrchAddress string
 	// PoolSecret is the secret the pool service presents when it tests a
 	// runner. Without it no probe is accepted.
-	PoolSecret        string
+	PoolSecret string
+	// Events is where registrations, state changes and sessions are
+	// reported. Nil reports nothing.
+	Events            *Emitter
 	HeartbeatInterval time.Duration
 	HeartbeatTTL      time.Duration
 	Logger            *slog.Logger
@@ -171,6 +174,7 @@ type Registry struct {
 	publicURL   string
 	orchAddress string
 	poolSecret  string
+	events      *Emitter
 	interval    time.Duration
 	ttl         time.Duration
 	log         *slog.Logger
@@ -216,6 +220,10 @@ type runner struct {
 	nodeSessions []string
 	// probes are the unpaid sessions the pool service has open on this runner.
 	probes map[string]*probeSession
+	// sessions are customers' sessions, as the edge measures them, and
+	// weiPrice what the node last advertised the runner at.
+	sessions map[string]*session
+	weiPrice *weiPrice
 
 	price         Price
 	remoteAddr    string
@@ -249,6 +257,7 @@ func NewRegistry(opts Options) (*Registry, error) {
 		publicURL:   strings.TrimRight(strings.TrimSpace(opts.PublicURL), "/"),
 		orchAddress: strings.TrimSpace(opts.OrchAddress),
 		poolSecret:  opts.PoolSecret,
+		events:      opts.Events,
 		interval:    opts.HeartbeatInterval,
 		ttl:         opts.HeartbeatTTL,
 		log:         opts.Logger,
@@ -369,6 +378,10 @@ func (r *Registry) register(req HeartbeatRequest, credential, remoteAddr string)
 	}
 	r.runners[run.id] = run
 	r.notifyLocked()
+	r.events.emit(EventRegistered, now, run.id, run.memberID, run.app, map[string]any{
+		"payout_address": run.payoutAddress, "state": run.state, "mode": run.mode, "capacity": run.capacity, "version": run.version,
+		"remote_addr": run.remoteAddr, "price_info": run.price, "tunnel": true, "static": false,
+	})
 	r.log.Info("runner registered", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "state", run.state, "remote_addr", remoteAddr)
 	return r.responseLocked(run, run.heartbeatSecret), nil
 }
@@ -429,19 +442,27 @@ func (r *Registry) Unregister(runnerID, auth string) error {
 		r.mu.Unlock()
 		return refuse(http.StatusUnauthorized, "invalid authorization")
 	}
-	t := r.removeLocked(run, "unregistered")
+	t := r.removeLocked(run, "unregistered", "")
 	r.mu.Unlock()
 	t.closeWithReason("removed")
 	return nil
 }
 
 // removeLocked takes the runner out of the registry and returns its tunnel,
-// which the caller closes once it has let go of the lock.
-func (r *Registry) removeLocked(run *runner, reason string) *tunnel {
+// which the caller closes once it has let go of the lock. Its sessions end
+// with it. evictReason is why, when the pool service evicted it.
+func (r *Registry) removeLocked(run *runner, reason, evictReason string) *tunnel {
+	now := r.now()
+	r.closeSessionsLocked(run, "runner_removed", now)
 	delete(r.runners, run.id)
 	t := run.tunnel
 	run.tunnel = nil
 	r.notifyLocked()
+	fields := map[string]any{"reason": reason}
+	if evictReason != "" {
+		fields["evict_reason"] = evictReason
+	}
+	r.events.emit(EventRemoved, now, run.id, run.memberID, run.app, fields)
 	r.log.Info("runner removed", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "reason", reason)
 	return t
 }
@@ -459,7 +480,7 @@ func (r *Registry) Expire() int {
 	removed := 0
 	for _, run := range r.runners {
 		if r.expiredLocked(run, now) {
-			tunnels = append(tunnels, r.removeLocked(run, "expired"))
+			tunnels = append(tunnels, r.removeLocked(run, "expired", ""))
 			removed++
 		}
 	}
@@ -545,6 +566,7 @@ func (r *Registry) SetState(runnerID, state, reason string) error {
 		return nil
 	}
 	r.log.Info("runner state changed", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "from", run.state, "to", state, "reason", reason)
+	r.events.emit(EventStateChanged, r.now(), run.id, run.memberID, run.app, map[string]any{"from": run.state, "to": state, "reason": reason})
 	run.state = state
 	r.notifyLocked()
 	return nil

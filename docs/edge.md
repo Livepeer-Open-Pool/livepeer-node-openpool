@@ -14,9 +14,10 @@
 | The price table, and "app not offered" | built |
 | The administrative endpoints the pool service calls: runners, state, evict, prices, round | built, and tested with the pool service's own client |
 | Probes: the pool service's unpaid tests of one runner | built, and tested with the pool service's own prober |
-| Sessions measured and events written to Kafka | not yet |
+| Sessions measured, and events written to Kafka | built, and tested with the pool service's own ledger and a real broker |
+| Requests turned away for lack of capacity, as an event | not yet (`openpool-6hk.20`) |
 
-Without events nothing a runner earns is recorded, so it is not deployable yet. The tests in `internal/edge` drive it with the real tunnel client and the pool service's own client, and `make node-check` runs it beside the livepeer/node release that `NODE_VERSION` names.
+Every part the pool service needs is there. What is left before a region can run on it is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the whole of it tested together with the real pool service, on-chain on a devnet, and the deployment files. The tests in `internal/edge` drive it with the real tunnel client and the pool service's own client, prober and ledger, and `make node-check` runs it beside the livepeer/node release that `NODE_VERSION` names.
 
 ## How the node sees it
 
@@ -87,6 +88,36 @@ With the fork a probe went through the orchestrator. livepeer/node has no unpaid
 
 **What a runner could still notice.** The runner must not be able to tell a test from work, or it could behave only when tested. An app that is a plain HTTP server cannot. Two things differ, and an app would have to go looking for them: a call back to the address in `Livepeer-Session-Control` fails, because the node does not know a probe's session; and `X-Forwarded-For` is the pool service's address inside the region and not the reverse proxy's.
 
+## Sessions and events
+
+What a member is paid depends on what their runners' sessions were worth. livepeer/node charges the customer and tells nobody what it charged, so the edge measures each session itself and reports it.
+
+| A session on | Begins | Ends |
+| --- | --- | --- |
+| a single-shot runner | when the node sends the request | when the answer is finished |
+| a persistent runner | when it is first seen: in a request, or in the node's list of the runner's sessions | when the node lists it no more |
+
+Every request the node sends carries `Livepeer-Session-Id`, which is how the edge knows which session it belongs to. A session is worth its length, to the millisecond, at the price the node advertised for the runner when it began (wei per second), or one fixed price. The edge reads those prices from the node's own `/discovery`, so they are the operator's prices at the node's own exchange rate. With no chain the node advertises no price and a session is reported as worth nothing.
+
+**This is a measurement, not the node's bill.** The node charges whole seconds between its own accounting ticks; the edge counts milliseconds. Customers pay what the node charges. What the edge reports decides only how a window's pot is split between members, and every member's sessions are measured the same way. The node's count of billed seconds for each runner is in its metrics (`livepeer_payment_billed_seconds_total`), to compare against.
+
+The events, with the envelope and fields of [live-runner-pool.md](live-runner-pool.md), change 6:
+
+| Event | When |
+| --- | --- |
+| `live_runner_registered` | a runner is admitted |
+| `live_runner_state_changed` | the pool service moves it between states |
+| `live_runner_removed` | it unregisters, expires or is evicted, with which |
+| `live_runner_session_reserved` | a session begins; a probe's says `paid: false` |
+| `live_runner_session_released` | a session ends, with its length and what it was worth |
+
+Not written: an event for each debit, since only a session's totals are known and the ledger already settles from those; and `orchestrator_ticket_redeemed`, since the pool service reads redemptions from the chain.
+
+- Every event carries the round it happened in, read from the node's metrics. Windows are counted in rounds, so an event with none could never be paid: before any round has been read events wait, and after that a failure to read one uses the last, a round being about a day long.
+- One runner's events share a key and arrive in order.
+- Raising an event never waits. Up to 4,096 wait to be published. One that does not fit, or that the broker does not take, is given up on, and **written whole to the log**, from where it can be uploaded to the pool service's `POST /v1/orchestrator/events`. Taking an event twice changes nothing.
+- Without Kafka configured, events go to the log and nowhere else, and nothing a runner earns is recorded.
+
 ## Settings
 
 From `OPENPOOL_EDGE_*` environment variables. Any of them can be given as `<NAME>_FILE`, naming a file that holds the value.
@@ -104,6 +135,9 @@ From `OPENPOOL_EDGE_*` environment variables. Any of them can be given as `<NAME
 | `OPENPOOL_EDGE_RUNNER_URL` | yes | | `OPENPOOL_EDGE_RUNNER_LISTEN` as the node reaches it |
 | `OPENPOOL_EDGE_NODE_METRICS_URL` | | | The node's `MetricsListen`, where the round is read. Leave empty with no chain |
 | `OPENPOOL_EDGE_ADMIN_LISTEN` | | `127.0.0.1:8947` | Where the pool service drives the edge |
+| `OPENPOOL_EDGE_KAFKA_BROKERS` | | | Kafka brokers events are written to, comma-separated. Set together with the topic |
+| `OPENPOOL_EDGE_KAFKA_TOPIC` | | | The region's topic: the pool service's `OPENPOOL_KAFKA_TOPIC` |
+| `OPENPOOL_EDGE_KAFKA_USER`, `OPENPOOL_EDGE_KAFKA_PASSWORD` | | | Sign in to Kafka with SASL over TLS |
 | `OPENPOOL_EDGE_ORCH_ADDRESS` | | | The orchestrator's on-chain address, which the pool service is told with each registration |
 | `OPENPOOL_EDGE_HEARTBEAT_INTERVAL` | | `5s` | How often a member's runner is told to send a heartbeat |
 | `OPENPOOL_EDGE_HEARTBEAT_TTL` | | `20s` | How long after its last heartbeat a member's runner is removed |
@@ -119,5 +153,6 @@ From `OPENPOOL_EDGE_*` environment variables. Any of them can be given as `<NAME
 | The node restarts, or lets the edge expire | registers with it again and lists the same runners; members' tunnels and registrations are untouched, and the pool service is not asked again |
 | The node refuses a heartbeat, or does not answer | says so in its log and keeps trying; members' runners stay registered with the edge |
 | The pool service evicts a runner or a member | closes the tunnels and forgets the registrations; a tunnel command that asks to join again is put to the pool service again, which is where a ban lives |
-| The edge is stopped | unregisters from the node first, so the node stops sending work, then closes the tunnels |
+| Kafka is away | gives up on each event after a few attempts and writes it whole to the log; sessions and payments are not held up |
+| The edge is stopped | publishes the events still waiting, unregisters from the node first, so the node stops sending work, then closes the tunnels |
 | The edge restarts | holds nothing afterwards: each tunnel command finds its registration gone and registers again, and the pool service is asked again |

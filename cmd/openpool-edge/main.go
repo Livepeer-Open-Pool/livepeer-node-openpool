@@ -2,9 +2,7 @@
 // orchestrator is an unmodified livepeer/node. It holds their tunnels and
 // asks the pool service who may join. See docs/architecture.md.
 //
-// It is not finished. It does not yet test runners or report sessions: those
-// are the steps after this in MIGRATION-PLAN.md, and docs/edge.md says what
-// is built.
+// docs/edge.md says what it does and how it is set up.
 package main
 
 import (
@@ -37,8 +35,28 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var round edge.RoundSource
+	if cfg.NodeMetricsURL != "" {
+		if round, err = edge.NodeRound(cfg.NodeMetricsURL); err != nil {
+			return err
+		}
+	}
+	// Events are what a member's earnings are booked from.
+	var publisher edge.Publisher = logOnly{log}
+	if len(cfg.Kafka.Brokers) > 0 {
+		kafka, err := edge.NewKafkaPublisher(cfg.Kafka)
+		if err != nil {
+			return err
+		}
+		defer kafka.Close()
+		publisher = kafka
+	} else {
+		log.Warn("no Kafka: events are written to this log and nowhere else, so nothing a runner earns is recorded")
+	}
+	events := edge.NewEmitter(publisher, cfg.OrchAddress, round, log)
 	registry, err := edge.NewRegistry(edge.Options{
 		Admitter:          admitter,
+		Events:            events,
 		PublicURL:         cfg.PublicURL,
 		OrchAddress:       cfg.OrchAddress,
 		PoolSecret:        cfg.PoolSecret,
@@ -61,16 +79,18 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	var round edge.RoundSource
-	if cfg.NodeMetricsURL != "" {
-		if round, err = edge.NodeRound(cfg.NodeMetricsURL); err != nil {
-			return err
-		}
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go registry.Run(ctx.Done())
+	// Events outlive the rest by a moment: what is queued when the edge is
+	// told to stop is still published.
+	eventsCtx, stopEvents := context.WithCancel(context.Background())
+	defer stopEvents()
+	published := make(chan struct{})
+	go func() {
+		defer close(published)
+		events.Run(eventsCtx)
+	}()
 	// It unregisters from the node when ctx ends, which run waits for below.
 	withdrawn := make(chan struct{})
 	go func() {
@@ -107,5 +127,16 @@ func run(log *slog.Logger) error {
 	_ = public.Shutdown(shutdown)
 	_ = runners.Shutdown(shutdown)
 	_ = admin.Shutdown(shutdown)
+	stopEvents()
+	<-published
+	return nil
+}
+
+// logOnly is where events go when there is no Kafka: the log, whole, from
+// where they can be uploaded to the pool service by hand.
+type logOnly struct{ log *slog.Logger }
+
+func (l logOnly) Publish(_ context.Context, _ string, value []byte) error {
+	l.log.Info("event", "event", string(value))
 	return nil
 }

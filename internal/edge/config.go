@@ -45,6 +45,10 @@ type Config struct {
 	// AdminListen is where the pool service drives the edge. Its endpoints
 	// carry no authentication: only the pool service may reach it.
 	AdminListen string
+
+	// Kafka is where events go: the topic the region's pool service reads.
+	// Without it events are written to the log and nowhere else.
+	Kafka KafkaOptions
 }
 
 // ConfigFromEnv reads the configuration and reports everything wrong with it
@@ -106,6 +110,18 @@ func ConfigFromEnv() (Config, error) {
 		RunnerURL:         httpURL("RUNNER_URL", true),
 		NodeMetricsURL:    httpURL("NODE_METRICS_URL", false),
 		AdminListen:       get("ADMIN_LISTEN", "127.0.0.1:8947", false),
+		Kafka: KafkaOptions{
+			Brokers:  splitList(get("KAFKA_BROKERS", "", false)),
+			Topic:    get("KAFKA_TOPIC", "", false),
+			User:     get("KAFKA_USER", "", false),
+			Password: get("KAFKA_PASSWORD", "", false),
+		},
+	}
+	if (len(cfg.Kafka.Brokers) == 0) != (cfg.Kafka.Topic == "") {
+		problems = append(problems, "OPENPOOL_EDGE_KAFKA_BROKERS and OPENPOOL_EDGE_KAFKA_TOPIC go together: set both to publish events, or neither")
+	}
+	if (cfg.Kafka.User == "") != (cfg.Kafka.Password == "") {
+		problems = append(problems, "OPENPOOL_EDGE_KAFKA_USER and OPENPOOL_EDGE_KAFKA_PASSWORD go together")
 	}
 	if cfg.OrchAddress != "" && !hexAddress.MatchString(cfg.OrchAddress) {
 		problems = append(problems, "OPENPOOL_EDGE_ORCH_ADDRESS must be an address: 0x and 40 hex digits")
@@ -120,6 +136,16 @@ func ConfigFromEnv() (Config, error) {
 		return Config{}, fmt.Errorf("configuration:\n  %s", strings.Join(problems, "\n  "))
 	}
 	return cfg, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // envValue reads a setting from the environment, or from the file named by

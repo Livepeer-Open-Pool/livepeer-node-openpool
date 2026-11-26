@@ -269,3 +269,60 @@ func TestStoppingTheEdgeWithdrawsItsRunnersFromTheNode(t *testing.T) {
 	_, ok := node.discovered(runnerID)
 	require.False(t, ok, "the node is told at once, and does not have to wait for the heartbeats to stop")
 }
+
+func TestASessionTheRealNodeOpensIsReportedByTheIdTheNodeGaveIt(t *testing.T) {
+	node := startRealNode(t)
+	sink := &published{}
+	emitter := NewEmitter(sink, "", nil, quiet())
+	admitter := &stubAdmitter{answer: func(AdmissionRequest) (*AdmissionResponse, error) {
+		return &AdmissionResponse{Allow: true, MemberID: "m1", State: StateActive}, nil
+	}}
+	r, err := NewRegistry(Options{Admitter: admitter, Events: emitter, Logger: quiet(), HeartbeatInterval: 50 * time.Millisecond, HeartbeatTTL: 5 * time.Second})
+	require.NoError(t, err)
+	require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.50"}}))
+	e := &edgeServers{registry: r, admitter: admitter, public: newServer(t, r.PublicHandler()), runners: newServer(t, r.RunnerHandler())}
+	registrar, err := NewRegistrar(r, NodeOptions{URL: node.url, BootstrapSecret: realNodeBootstrapSecret, RunnerBaseURL: e.runners.URL, Logger: quiet()})
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		go emitter.Run(ctx)
+		registrar.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+		r.Close()
+	})
+	app := newApp(t)
+	client, _, _ := startRunner(t, e, app.URL)
+	runnerID := client.RunnerID()
+	var address string
+	require.Eventually(t, func() bool {
+		var ok bool
+		address, ok = node.discovered(runnerID)
+		return ok
+	}, 5*time.Second, 20*time.Millisecond)
+
+	res, err := http.Get(address + "/hello")
+	require.NoError(t, err)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	var got struct{ Headers http.Header }
+	require.NoError(t, json.Unmarshal(body, &got))
+	sessionID := got.Headers.Get("Livepeer-Session-Id")
+	require.NotEmpty(t, sessionID)
+
+	reserved := sink.ofType(t, EventSessionReserved, 1)[0]
+	require.Equal(t, sessionID, reserved["session_id"], "the session the node opened, by the node's own id for it")
+	require.Equal(t, runnerID, reserved["runner_id"])
+	require.Equal(t, "m1", reserved["member_id"])
+	released := sink.ofType(t, EventSessionReleased, 1)[0]
+	require.Equal(t, sessionID, released["session_id"])
+	require.Equal(t, "completed", released["reason"])
+	// Off-chain the node advertises no price, so the session is worth nothing.
+	require.Equal(t, false, released["paid"])
+	require.Equal(t, "0", released["fee_wei_total"])
+}

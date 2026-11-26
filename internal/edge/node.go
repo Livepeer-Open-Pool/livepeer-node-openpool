@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/url"
 	"sort"
@@ -263,6 +264,7 @@ func (n *Registrar) Beat(ctx context.Context) (again bool) {
 	}
 	n.registry.setNodeSessions(sessions)
 	n.registry.setNodePublicURL(answer.Orchestrator)
+	n.refreshPrices(ctx)
 	return registering
 }
 
@@ -380,7 +382,78 @@ func (r *Registry) nodeApps(runnerBase string) []nodeApp {
 func (r *Registry) setNodeSessions(sessions map[string][]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
 	for id, run := range r.runners {
 		run.nodeSessions = append([]string(nil), sessions[id]...)
+		r.reconcileSessionsLocked(run, run.nodeSessions, now)
 	}
+}
+
+// refreshPrices reads what the node advertises each runner at, from its own
+// /discovery. On-chain that is the operator's price in wei, at the node's own
+// conversion rate, which is the price a session is measured at. Off-chain the
+// node advertises no price and sessions are worth nothing.
+func (n *Registrar) refreshPrices(ctx context.Context) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.node.JoinPath("discovery").String(), nil)
+	if err != nil {
+		return
+	}
+	res, err := n.client.Do(req)
+	if err != nil {
+		n.log.Warn("the node's discovery did not answer; runners keep the prices last read", "err", err)
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		n.log.Warn("the node's discovery answered with an error; runners keep the prices last read", "status", res.StatusCode)
+		return
+	}
+	var entries []struct {
+		Runners []struct {
+			URL       string `json:"url"`
+			PriceInfo struct {
+				Price    json.Number `json:"price"`
+				Currency string      `json:"currency"`
+				Unit     string      `json:"unit"`
+			} `json:"price_info"`
+		} `json:"runners"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxNodeResponse)).Decode(&entries); err != nil {
+		n.log.Warn("the node's discovery is not what was expected; runners keep the prices last read", "err", err)
+		return
+	}
+	prices := make(map[string]weiPrice)
+	for _, entry := range entries {
+		for _, runner := range entry.Runners {
+			id := appIDFromURL(runner.URL)
+			wei, ok := new(big.Int).SetString(runner.PriceInfo.Price.String(), 10)
+			if id == "" || !ok || wei.Sign() <= 0 || runner.PriceInfo.Currency != "wei" {
+				continue
+			}
+			if unit := runner.PriceInfo.Unit; unit == "seconds" || unit == "fixed" {
+				prices[id] = weiPrice{wei: wei, unit: unit}
+			}
+		}
+	}
+	n.registry.setWeiPrices(prices)
+}
+
+// appIDFromURL finds the app's id in an address the node advertises,
+// …/apps/<id>/….
+func appIDFromURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == "apps" {
+			id, err := url.PathUnescape(parts[i+1])
+			if err != nil {
+				return ""
+			}
+			return id
+		}
+	}
+	return ""
 }

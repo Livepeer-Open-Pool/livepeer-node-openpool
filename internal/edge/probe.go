@@ -94,7 +94,7 @@ func (r *Registry) registerProbeRoutes(mux *http.ServeMux) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"session_id": session.id, "control_url": r.controlURL(session)})
 	})
 	mux.HandleFunc("POST /apps/{runner_id}/session/{session_id}/stop", func(w http.ResponseWriter, req *http.Request) {
-		if !r.releaseProbe(req.PathValue("runner_id"), req.PathValue("session_id")) {
+		if !r.releaseProbe(req.PathValue("runner_id"), req.PathValue("session_id"), "stopped") {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
@@ -122,7 +122,7 @@ func (r *Registry) registerProbeRoutes(mux *http.ServeMux) {
 			answer(w, err)
 			return
 		}
-		defer r.releaseProbe(session.runnerID, session.id)
+		defer r.releaseProbe(session.runnerID, session.id, "completed")
 		forward(w, req, session)
 	}
 	mux.HandleFunc("/apps/{runner_id}/app", once)
@@ -164,6 +164,9 @@ func (r *Registry) reserveProbe(runnerID string) (*probeSession, error) {
 		run.probes = make(map[string]*probeSession)
 	}
 	run.probes[session.id] = session
+	// Reported as any session is, and as unpaid: the pool's own tests are not
+	// work done for customers.
+	r.events.emit(EventSessionReserved, now, run.id, run.memberID, run.app, map[string]any{"session_id": session.id, "sender": "", "paid": false, "via": "runner"})
 	return session, nil
 }
 
@@ -179,15 +182,24 @@ func (r *Registry) probe(runnerID, sessionID string) *probeSession {
 }
 
 // releaseProbe ends a probe session and reports whether there was one.
-func (r *Registry) releaseProbe(runnerID, sessionID string) bool {
+func (r *Registry) releaseProbe(runnerID, sessionID, reason string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	run := r.runners[runnerID]
 	if run == nil || run.probes[sessionID] == nil {
 		return false
 	}
+	session := run.probes[sessionID]
 	delete(run.probes, sessionID)
+	r.emitProbeReleasedLocked(run, session, reason, r.now())
 	return true
+}
+
+func (r *Registry) emitProbeReleasedLocked(run *runner, session *probeSession, reason string, now time.Time) {
+	r.events.emit(EventSessionReleased, now, run.id, run.memberID, run.app, map[string]any{
+		"session_id": session.id, "sender": "", "paid": false, "duration_ms": now.Sub(session.started).Milliseconds(),
+		"reason": reason, "units_total": "0", "fee_wei_total": "0",
+	})
 }
 
 // expireProbesLocked ends the probe sessions nobody stopped.
@@ -196,6 +208,7 @@ func (r *Registry) expireProbesLocked(now time.Time) {
 		for id, session := range run.probes {
 			if now.Sub(session.started) > probeSessionTTL {
 				delete(run.probes, id)
+				r.emitProbeReleasedLocked(run, session, "expired", now)
 				r.log.Warn("probe session expired: nobody stopped it", "runner_id", run.id, "session_id", id)
 			}
 		}

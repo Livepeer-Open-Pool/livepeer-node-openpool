@@ -119,10 +119,16 @@ func (r *Registry) RunnerHandler() http.Handler {
 		ErrorHandler: r.proxyError,
 	}
 	serve := func(w http.ResponseWriter, req *http.Request) {
-		if !r.known(req.PathValue("runner_id")) {
+		runnerID := req.PathValue("runner_id")
+		if !r.known(runnerID) {
 			http.Error(w, "runner not found", http.StatusNotFound)
 			return
 		}
+		// The node names the session each request belongs to, which is what
+		// the edge measures sessions by.
+		sessionID := req.Header.Get("Livepeer-Session-Id")
+		r.requestBegins(runnerID, sessionID, req.Header.Get("Livepeer-Payer-Address"))
+		defer r.requestEnds(runnerID, sessionID)
 		proxy.ServeHTTP(w, req)
 	}
 	mux := http.NewServeMux()

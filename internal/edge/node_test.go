@@ -32,6 +32,7 @@ type fakeNode struct {
 	heartbeats   []nodeHeartbeat
 	auths        []string
 	sessions     map[string][]string // by app id, returned in each answer
+	discovery    string              // what GET /discovery answers; empty is an empty list
 	refuse       int                 // answer every heartbeat with this status
 }
 
@@ -41,6 +42,15 @@ func newFakeNode(t *testing.T) *fakeNode {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /runners/heartbeat", n.heartbeat)
 	mux.HandleFunc("POST /runners/{runner_id}/unregister", n.unregister)
+	mux.HandleFunc("GET /discovery", func(w http.ResponseWriter, _ *http.Request) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.discovery == "" {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		_, _ = w.Write([]byte(n.discovery))
+	})
 	n.server = httptest.NewServer(mux)
 	t.Cleanup(n.server.Close)
 	return n

@@ -75,7 +75,7 @@ func TestAWebhookNeedsAnAddressAndTheSecret(t *testing.T) {
 
 func TestConfigFromEnv(t *testing.T) {
 	set := func(t *testing.T, values map[string]string) {
-		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL", "NODE_METRICS_URL", "ADMIN_LISTEN"} {
+		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL", "NODE_METRICS_URL", "ADMIN_LISTEN", "KAFKA_BROKERS", "KAFKA_TOPIC", "KAFKA_USER", "KAFKA_PASSWORD"} {
 			t.Setenv("OPENPOOL_EDGE_"+name, values[name])
 		}
 	}

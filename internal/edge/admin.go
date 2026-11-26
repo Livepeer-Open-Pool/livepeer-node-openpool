@@ -145,7 +145,7 @@ func (r *Registry) EvictMember(memberID, reason string) (int, error) {
 
 func (r *Registry) evictLocked(run *runner, reason string) *tunnel {
 	r.log.Info("runner evicted", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "reason", reason)
-	return r.removeLocked(run, "evicted")
+	return r.removeLocked(run, "evicted", reason)
 }
 
 // NodeRound reads the round from livepeer/node's own metrics, at
