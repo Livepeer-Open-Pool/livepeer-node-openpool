@@ -179,6 +179,32 @@ else
     else
       bad "it does not know the \"finalized\" block: livepeer/node cannot settle a redemption with it, and the pool service cannot read the pot"
     fi
+    # The ticket against what redeeming one costs today. The node redeems
+    # nothing whose face value is not above its gas limit times its fee cap,
+    # and a ticket not redeemed within two rounds is lost.
+    gasprice="$(rpc eth_gasPrice '[]' | tr -d '"')"
+    if [ -n "$gasprice" ] && [ -n "${TICKET_FACE_VALUE:-}" ] && [ -n "${TICKET_WIN_PROB:-}" ] && command -v python3 >/dev/null 2>&1; then
+      python3 - "$TICKET_FACE_VALUE" "$TICKET_WIN_PROB" "$((gasprice))" <<'PY' | while IFS='|' read -r kind text; do case "$kind" in ok) ok "$text" ;; warn) warn "$text" ;; *) bad "$text" ;; esac; done
+import sys
+face, prob, gas_price = (int(a) for a in sys.argv[1:4])
+whole = 2**256 - 1
+cost = 200_000 * gas_price            # a redemption uses about 190,000 gas
+if prob >= whole:
+    print("bad|TICKET_WIN_PROB must be less than 2^256 - 1")
+    sys.exit()
+times = face / cost
+if times <= 3:
+    print(f"bad|TICKET_FACE_VALUE ({face} wei) is {times:.1f} times what redeeming a ticket costs at today's gas price ({cost} wei): the node will not redeem such a ticket, and it is lost")
+elif times < 20:
+    print(f"warn|TICKET_FACE_VALUE is {times:.0f} times what redeeming a ticket costs today ({cost} wei): gas takes {100/times:.0f}% of every win, and a rise in gas of {times/3:.0f} times stops redemptions")
+else:
+    print(f"ok|a winning ticket pays {times:.0f} times what redeeming it costs at today's gas price")
+worth = face * prob // whole
+print(f"ok|a ticket wins 1 time in {whole // prob} and is worth {worth} wei on average: the least a customer pays for a session")
+if worth > 3_000_000_000_000:
+    print(f"warn|a ticket is worth {worth} wei on average, more than a livepeer signer accepts unless told to (MaxTicketEV, 3000000000000 wei): every gateway has to raise its limit")
+PY
+    fi
     if is_address "${REDEMPTION_WALLET:-}" && [ "$REDEMPTION_WALLET" != "$zero" ]; then
       balance="$(rpc eth_getBalance "[\"$REDEMPTION_WALLET\",\"latest\"]" | tr -d '"')"
       case "$balance" in

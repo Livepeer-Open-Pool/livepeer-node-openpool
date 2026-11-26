@@ -70,9 +70,28 @@ The orchestrator must be active on-chain, and must keep 100% of fees (a fee shar
 
 `TICKET_FACE_VALUE` (wei) and `TICKET_WIN_PROB` (a number out of 2^256) are yours to choose; go-livepeer worked them out, livepeer/node does not. A customer pays in tickets that win now and then: each win pays the face value, and the two numbers multiplied are what a ticket is worth on average.
 
-- The face value must be well above what redeeming a ticket costs in gas, or the node will not redeem it.
-- It must be no more than your customers' signers accept (`MaxTicketEV`, and their deposits).
-- The larger it is, the less often a ticket wins, and the more often a payout window has work done in it and nothing redeemed. Members are paid from what was redeemed in the window.
+Four things bound them, and `./preflight.sh` checks the first and the last against today's gas price:
+
+| Bound | Why |
+| --- | --- |
+| The face value is many times what redeeming a ticket costs in gas | The node redeems nothing whose face value is not above its gas limit times its fee cap, and a ticket not redeemed within two rounds is lost. Gas prices move: a face value a hundred times today's cost leaves room for a large rise |
+| The face value is no more than a customer's reserve lets this orchestrator claim in a round, which is the reserve divided by the number of active orchestrators | A winning ticket is paid from the customer's deposit, and from the reserve if the deposit has run out. Within this bound a win is paid either way. A signer also refuses a face value above its deposit |
+| A ticket's average worth is no more than the smallest payment a customer makes | A customer pays for a session with at least one ticket, so the average worth is the least any session costs, however little was used. For an app priced by the hour the first payment is ten seconds' worth; for one priced per request it is the request |
+| A ticket's average worth is at least a hundredth of the largest single payment, and no more than 3,000,000,000,000 wei | A payment is at most a hundred tickets. And a `livepeer signer` accepts no ticket worth more than that on average unless its operator raises `MaxTicketEV` |
+
+**Worked for the region that exists, on 2026-11-26.** The one wallet that pays it holds a deposit of 0.1875 ETH and a reserve of 0.15 ETH, of which this orchestrator may claim 0.0015 ETH a round. Redeeming a ticket costs about 3.9e12 wei (190,000 gas at 0.02 gwei). The cheapest app is $0.02 an hour, which at $1,692 an ETH is 3.3e10 wei for ten seconds.
+
+```
+TICKET_FACE_VALUE=400000000000000
+TICKET_WIN_PROB=9263367138985295633885678800695032628261598773251245123156606720633050371
+```
+
+A win pays 0.0004 ETH: a hundred times its gas, a quarter of what the reserve covers in a round, and the face value of most tickets redeemed on Arbitrum One in the days before (the middle one of 78 looked at), so it is nothing a gateway has not seen. A ticket wins 1 time in 12,500 and is worth 3.2e10 wei on average, just under the smallest payment. The winning probability is 2^256 − 1 divided by 12,500.
+
+Two things follow from these numbers and are worth knowing before the first customer:
+
+- **A short request on an app priced by the hour costs ten seconds' worth,** because that is the first payment and a single request's unused credit is not carried to the next. An app whose requests take a second or two is better priced per request (`fixed`), at what a request should cost.
+- **At a few hundred requests a day a ticket wins about once in six weeks.** A payout window with work done in it and nothing redeemed pays nobody; the win, when it comes, goes to whoever earned in that window. With one member that changes nothing. With several, a longer window (the admin site's setting) evens it out better than a smaller ticket, which gas would eat.
 
 ### Secrets
 
