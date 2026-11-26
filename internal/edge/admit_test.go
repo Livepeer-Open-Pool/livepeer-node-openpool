@@ -75,7 +75,7 @@ func TestAWebhookNeedsAnAddressAndTheSecret(t *testing.T) {
 
 func TestConfigFromEnv(t *testing.T) {
 	set := func(t *testing.T, values map[string]string) {
-		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL", "NODE_METRICS_URL", "ADMIN_LISTEN", "KAFKA_BROKERS", "KAFKA_TOPIC", "KAFKA_USER", "KAFKA_PASSWORD"} {
+		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "NODE_PUBLIC_URL", "BOOTSTRAP_SECRET", "BOOTSTRAP_SECRET_FILE", "RUNNER_URL", "NODE_METRICS_URL", "ADMIN_LISTEN", "KAFKA_BROKERS", "KAFKA_TOPIC", "KAFKA_USER", "KAFKA_PASSWORD"} {
 			t.Setenv("OPENPOOL_EDGE_"+name, values[name])
 		}
 	}
@@ -105,6 +105,26 @@ func TestConfigFromEnv(t *testing.T) {
 		cfg, err := ConfigFromEnv()
 		require.NoError(t, err)
 		require.Equal(t, "from-a-file", cfg.PoolSecret)
+	})
+
+	t.Run("the node's bootstrap secret, which the node reads byte for byte", func(t *testing.T) {
+		values := map[string]string{
+			"PUBLIC_URL": "https://orch.example", "ADMIT_URL": "http://openpool:8090/admit", "POOL_SECRET": "s3cret",
+			"NODE_URL": "http://node:8935", "NODE_PUBLIC_URL": "https://orch.example/", "RUNNER_URL": "http://edge:8946",
+		}
+		values["BOOTSTRAP_SECRET_FILE"] = filepath.Join(t.TempDir(), "bootstrap_secret")
+		require.NoError(t, os.WriteFile(values["BOOTSTRAP_SECRET_FILE"], []byte("b00t"), 0o600))
+		set(t, values)
+		cfg, err := ConfigFromEnv()
+		require.NoError(t, err)
+		require.Equal(t, "b00t", cfg.BootstrapSecret)
+		require.Equal(t, "https://orch.example", cfg.NodePublicURL)
+
+		// Written with a newline, as echo and most editors write it, the file
+		// is one secret to the node and another to the edge.
+		require.NoError(t, os.WriteFile(values["BOOTSTRAP_SECRET_FILE"], []byte("b00t\n"), 0o600))
+		_, err = ConfigFromEnv()
+		require.ErrorContains(t, err, "OPENPOOL_EDGE_BOOTSTRAP_SECRET_FILE begins or ends with a space or a newline")
 	})
 
 	t.Run("everything wrong is said at once", func(t *testing.T) {

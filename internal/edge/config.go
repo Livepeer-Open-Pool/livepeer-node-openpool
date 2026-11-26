@@ -128,6 +128,14 @@ func ConfigFromEnv() (Config, error) {
 	if (cfg.Kafka.User == "") != (cfg.Kafka.Password == "") {
 		problems = append(problems, "OPENPOOL_EDGE_KAFKA_USER and OPENPOOL_EDGE_KAFKA_PASSWORD go together")
 	}
+	// The node reads its copy of this file byte for byte; here it is trimmed.
+	// A newline at its end therefore makes two different secrets of one file,
+	// and the node's cannot be sent in a header at all.
+	if path := os.Getenv("OPENPOOL_EDGE_BOOTSTRAP_SECRET_FILE"); path != "" {
+		if raw, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(raw)) != string(raw) {
+			problems = append(problems, "OPENPOOL_EDGE_BOOTSTRAP_SECRET_FILE begins or ends with a space or a newline, which livepeer/node takes as part of the secret and the edge cannot send: write the file without one, as `printf %s` does")
+		}
+	}
 	if cfg.OrchAddress != "" && !hexAddress.MatchString(cfg.OrchAddress) {
 		problems = append(problems, "OPENPOOL_EDGE_ORCH_ADDRESS must be an address: 0x and 40 hex digits")
 	}

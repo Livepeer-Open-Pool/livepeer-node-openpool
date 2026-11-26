@@ -35,6 +35,9 @@ func (r *Registry) PublicHandler() http.Handler {
 	mux.HandleFunc("POST /runners/heartbeat", r.serveHeartbeat)
 	mux.HandleFunc("POST /runners/{runner_id}/unregister", r.serveUnregister)
 	mux.HandleFunc("GET /runners/{runner_id}/tunnel", r.serveTunnel)
+	// For whatever watches the container. It says the edge is up, not that
+	// the node or the pool service is.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return mux
 }
 

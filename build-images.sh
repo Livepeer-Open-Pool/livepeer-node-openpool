@@ -3,10 +3,10 @@
 # registry. It pushes nothing: it ends by listing the tags and the commands
 # to push them.
 #
-#   ./build-images.sh                       all six images
-#   ./build-images.sh openpool agent        only these
+#   ./build-images.sh                       all seven images
+#   ./build-images.sh openpool edge         only these
 #
-# Names: tunnel openpool agent marketing member admin
+# Names: tunnel openpool edge agent marketing member admin
 #
 # The orchestrator is not among them: it is livepeer/node's own image,
 # pulled by its tag.
@@ -45,18 +45,20 @@ OPENPOOL_MEMBER_URL="${OPENPOOL_MEMBER_URL:-https://app.open-pool.com}"
 declare -A image=(
   [tunnel]="$REGISTRY/livepeer-runner-tunnel:$VERSION-$commit"
   [openpool]="$REGISTRY/openpool:$VERSION"
+  [edge]="$REGISTRY/openpool-edge:$VERSION"
   [agent]="$REGISTRY/openpool-agent:$VERSION"
   [marketing]="$REGISTRY/openpool-web-marketing:$VERSION"
   [member]="$REGISTRY/openpool-web-member:$VERSION"
   [admin]="$REGISTRY/openpool-web-admin:$VERSION"
 )
-order=(tunnel openpool agent marketing member admin)
+order=(tunnel openpool edge agent marketing member admin)
 wanted=("${@:-${order[@]}}")
 
 build() {
   case "$1" in
     tunnel)       docker build -f docker/Dockerfile.runner-tunnel -t "${image[$1]}" . ;;
     openpool)     docker build -f docker/Dockerfile -t "${image[$1]}" . ;;
+    edge)         docker build -f docker/Dockerfile.edge -t "${image[$1]}" . ;;
     agent)        docker build -f docker/Dockerfile.agent --build-arg "VERSION=$VERSION" -t "${image[$1]}" . ;;
     marketing|member|admin)
       docker build -f web/docker/Dockerfile --build-arg "SITE=$1" \

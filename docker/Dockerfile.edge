@@ -1,0 +1,25 @@
+# openpool-edge: what members' machines connect to, beside a livepeer/node.
+# Build from the repository root:
+#
+#   docker build -f docker/Dockerfile.edge -t tztcloud/openpool-edge:0.1.0 .
+#
+# It keeps nothing on disk. It runs as user 65532, the user livepeer/node's
+# image runs as, so that the one bootstrap secret file both read can belong
+# to that user and be closed to every other.
+FROM golang:1.27-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/openpool-edge ./cmd/openpool-edge
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/openpool-edge ./cmd/openpool-edge
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends ca-certificates \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin openpool-edge
+COPY --from=build /out/openpool-edge /usr/local/bin/openpool-edge
+USER 65532:65532
+EXPOSE 8945
+ENTRYPOINT ["/usr/local/bin/openpool-edge"]

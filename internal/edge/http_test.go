@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -349,4 +350,49 @@ func TestRefusalsOverHTTPArePlainText(t *testing.T) {
 	e.admitter.answer = nil
 	status, _ = post("/runners/heartbeat", "credential-1", `{"app":"echo","tunnel":true,"price_info":{"price":"","currency":"usd","unit":"720p"}}`)
 	require.Equal(t, http.StatusOK, status)
+}
+
+func TestTheEdgeSaysItIsUp(t *testing.T) {
+	e := newEdgeServers(t)
+	res, err := http.Get(e.public.URL + "/healthz")
+	require.NoError(t, err)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+}
+
+// A member's credential goes to the orchestrator in every heartbeat. The
+// tunnel command sends it only to a server whose certificate it can check,
+// unless it is told not to check.
+func TestTheTunnelCommandChecksTheOrchestratorsCertificate(t *testing.T) {
+	admitter := &stubAdmitter{}
+	r, err := NewRegistry(Options{Admitter: admitter, Logger: quiet(), HeartbeatInterval: 50 * time.Millisecond, HeartbeatTTL: 5 * time.Second})
+	require.NoError(t, err)
+	require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.50"}}))
+	// An orchestrator whose certificate no authority signed.
+	public := httptest.NewTLSServer(r.PublicHandler())
+	t.Cleanup(func() { r.Close(); public.Close() })
+	app := newApp(t)
+
+	run := func(insecure bool, log io.Writer) {
+		client, err := tunnelclient.New(tunnelclient.Config{
+			Orchestrator: public.URL, Credential: "credential-1", Target: app.URL, Health: "/health",
+			App: "echo", Mode: "single-shot", Version: "1.0.0", Capacity: 1, InsecureTLS: insecure,
+			Logger: slog.New(slog.NewTextHandler(log, nil)),
+		})
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = client.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+	}
+
+	var said syncBuffer
+	run(false, &said)
+	require.Eventually(t, func() bool { return strings.Contains(said.String(), "certificate") }, 10*time.Second, 20*time.Millisecond,
+		"the command says why it cannot register")
+	require.Empty(t, r.Runners(), "and nothing of the member's has reached the server")
+	require.Empty(t, admitter.calls(), "the credential least of all")
+
+	run(true, io.Discard)
+	require.Eventually(t, func() bool { return len(r.Runners()) == 1 && r.Runners()[0].TunnelConnected }, 10*time.Second, 20*time.Millisecond)
 }
