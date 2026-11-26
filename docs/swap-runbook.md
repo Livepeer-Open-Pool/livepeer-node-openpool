@@ -6,7 +6,19 @@ This is the list for the day a running region is moved. It is written for the re
 
 **What the rehearsal does not show.** It has no chain: the node's wallet, the Ethereum node and the pot are not in it; `./e2e.sh region-chain` has those, on a devnet, without the swap. Its Traefik has a certificate made for the run, not one your resolver issued. The member's tunnel is replaced by hand, where in production each member's agent does it. And it is one machine with one member, not a host with other things on it, which is what `preflight.sh` is for. So the steps are still ordered so that each can be checked before the next.
 
-**What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of a member whose agent is running. A machine whose agent is stopped keeps the old tunnel, which the new arrangement does not answer, and stays away until its agent is started.
+**What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of a member whose agent is running. A machine whose agent is stopped keeps the old tunnel. The edge admits it, as the swap showed, but it does not check the orchestrator's certificate and never follows a later change of tunnel, so see that agents run.
+
+## As run, 2026-11-26
+
+The swap of `eu-central` was run on 2026-11-26 at 21:58 UTC by the steps below. From `docker compose up` to three runners active on the new orchestrator took 40 seconds.
+
+- **Step 2 was skipped.** No session was open, no paid session had started since 18 October, and the only traffic was the pool's own tests. The apps were not paused.
+- **Step 3 gave `0`.**
+- **The orchestrator's name had no certificate for a few seconds.** The old orchestrator took its connections as TCP and served its own, so Traefik had never asked for one. It was issued within seconds of the new router appearing; a `curl` in that gap fails on a self-signed certificate.
+- **The old tunnels reconnected to the edge on their own**, five seconds after it started, and passed their tests. Twenty-four seconds later the machine's agent had replaced them with the new tunnel, which checks the certificate, and those passed too.
+- **Steps 7 and 8 are open**: no paid request has gone through yet, and gateways have not been told.
+
+The backups of step 1 are in `/opt/openpool/before-swap` on the host, with the new wallet's key and password beside them, and in one archive off the host.
 
 ## Before the day
 
