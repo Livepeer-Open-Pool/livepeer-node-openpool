@@ -17,7 +17,9 @@
 | Sessions measured, and events written to Kafka | built, and tested with the pool service's own ledger and a real broker |
 | Requests turned away for lack of capacity, as an event | not yet (`openpool-6hk.20`) |
 
-Every part the pool service needs is there. What is left before a region can run on it is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the whole of it tested together with the real pool service, on-chain on a devnet, and the deployment files. The tests in `internal/edge` drive it with the real tunnel client and the pool service's own client, prober and ledger, and `make node-check` runs it beside the livepeer/node release that `NODE_VERSION` names.
+Every part the pool service needs is there, and they have run together: `make node-check` starts the real pool service as a process beside the livepeer/node release that `NODE_VERSION` names and the edge, and takes a member from applying, through being tested, serving a customer's request and being suspended and reinstated, to a payout batch approved for them (`internal/edge/contract_test.go`).
+
+That run has no chain. The round and the price in wei are the test's, and the redeemed ticket is uploaded as the fork's orchestrator would have written it. What is left before a region can run on the edge is in [MIGRATION-PLAN.md](../MIGRATION-PLAN.md): the pot read from the chain, the same run on a devnet with real payments, and the deployment files.
 
 ## How the node sees it
 
@@ -97,9 +99,9 @@ What a member is paid depends on what their runners' sessions were worth. livepe
 | a single-shot runner | when the node sends the request | when the answer is finished |
 | a persistent runner | when it is first seen: in a request, or in the node's list of the runner's sessions | when the node lists it no more |
 
-Every request the node sends carries `Livepeer-Session-Id`, which is how the edge knows which session it belongs to. A session is worth its length, to the millisecond, at the price the node advertised for the runner when it began (wei per second), or one fixed price. The edge reads those prices from the node's own `/discovery`, so they are the operator's prices at the node's own exchange rate. With no chain the node advertises no price and a session is reported as worth nothing.
+Every request the node sends carries `Livepeer-Session-Id`, which is how the edge knows which session it belongs to. A session is worth its length at the price the node advertised for the runner when it began (wei per second), or one fixed price. However short: a request answered in a fraction of a millisecond is still work. The edge reads those prices from the node's own `/discovery`, so they are the operator's prices at the node's own exchange rate. With no chain the node advertises no price and a session is reported as worth nothing.
 
-**This is a measurement, not the node's bill.** The node charges whole seconds between its own accounting ticks; the edge counts milliseconds. Customers pay what the node charges. What the edge reports decides only how a window's pot is split between members, and every member's sessions are measured the same way. The node's count of billed seconds for each runner is in its metrics (`livepeer_payment_billed_seconds_total`), to compare against.
+**This is a measurement, not the node's bill.** The node charges whole seconds between its own accounting ticks; the edge counts the time a session actually lasted. Customers pay what the node charges. What the edge reports decides only how a window's pot is split between members, and every member's sessions are measured the same way. The node's count of billed seconds for each runner is in its metrics (`livepeer_payment_billed_seconds_total`), to compare against.
 
 The events, with the envelope and fields of [live-runner-pool.md](live-runner-pool.md), change 6:
 

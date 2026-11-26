@@ -12,8 +12,8 @@ import (
 // the node advertised for the runner when it began.
 //
 // This is a measurement and not the node's bill. The node charges whole
-// seconds between its own accounting ticks; the edge counts milliseconds
-// from the first request to the last. The difference does not change what
+// seconds between its own accounting ticks; the edge counts the time a
+// session actually lasted, however short. The difference does not change what
 // customers pay. It decides only how a window's pot is split between
 // members, and every member's sessions are measured the same way.
 //
@@ -119,11 +119,12 @@ func (r *Registry) closeSessionLocked(run *runner, s *session, reason string, en
 		case "fixed":
 			units, fee = "1", new(big.Int).Set(s.price.wei)
 		default:
-			// Wei per second, for the milliseconds the session lasted, rounded
-			// down to a whole wei.
-			units = strconv.FormatFloat(duration.Seconds(), 'f', 3, 64)
-			fee.Mul(s.price.wei, big.NewInt(duration.Milliseconds()))
-			fee.Quo(fee, big.NewInt(1000))
+			// Wei per second, for as long as the session lasted, rounded down to
+			// a whole wei. By the nanosecond and not the millisecond: a request
+			// answered in less than a millisecond is still work.
+			units = strconv.FormatFloat(duration.Seconds(), 'f', 6, 64)
+			fee.Mul(s.price.wei, big.NewInt(duration.Nanoseconds()))
+			fee.Quo(fee, big.NewInt(int64(time.Second)))
 		}
 	}
 	r.events.emit(EventSessionReleased, end, run.id, run.memberID, run.app, map[string]any{

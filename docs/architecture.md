@@ -154,7 +154,7 @@ A runner on probation or suspended is simply not in the list. livepeer/node alre
 
 ## What is given up
 
-1. **Fees are measured, not debited.** The edge times each session to the millisecond; the node does the charging, in whole seconds between its own accounting ticks. Customers pay what the node charges. What the edge measures decides only how a window's pot is split, and every member is measured the same way. The node's own count of billed seconds per runner is in its metrics, to compare against. [edge.md](edge.md#sessions-and-events) has the detail.
+1. **Fees are measured, not debited.** The edge times each session; the node does the charging, in whole seconds between its own accounting ticks. Customers pay what the node charges. What the edge measures decides only how a window's pot is split, and every member is measured the same way. The node's own count of billed seconds per runner is in its metrics, to compare against. [edge.md](edge.md#sessions-and-events) has the detail.
 2. **A probe does not pass through the orchestrator.** For an app that is a plain HTTP server the runner cannot tell a probe from work, which is the point of a probe. An app that calls back to the orchestrator during a session would see that call fail on a probe. No app in the catalog does.
 3. **One more hop** for every request, on the same host.
 4. **512 runners per edge,** livepeer/node's limit on the apps one runner registers. A larger region runs a second edge.

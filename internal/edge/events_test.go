@@ -163,7 +163,7 @@ func priced(t *testing.T, r *Registry, admitter *stubAdmitter, mode, wei, unit s
 	return id
 }
 
-func TestASingleShotSessionIsOneRequestMeasuredToTheMillisecond(t *testing.T) {
+func TestASingleShotSessionIsOneRequestWorthItsLength(t *testing.T) {
 	r, admitter, c, sink := newEventRegistry(t, 4412)
 	id := priced(t, r, admitter, ModeSingleShot, "4921872723", "seconds") // 0.03 USD an hour, in wei a second
 
@@ -183,10 +183,23 @@ func TestASingleShotSessionIsOneRequestMeasuredToTheMillisecond(t *testing.T) {
 	require.Equal(t, true, released["paid"])
 	require.Equal(t, "completed", released["reason"])
 	require.Equal(t, float64(950), released["duration_ms"])
-	require.Equal(t, "0.950", released["units_total"])
+	require.Equal(t, "0.950000", released["units_total"])
 	// 4921872723 wei a second for 0.95 of a second, rounded down to a wei.
 	require.Equal(t, "4675779086", released["fee_wei_total"])
 	require.Equal(t, float64(4412), released["round"])
+}
+
+func TestASessionShorterThanAMillisecondIsStillWork(t *testing.T) {
+	r, admitter, c, sink := newEventRegistry(t, 4412)
+	id := priced(t, r, admitter, ModeSingleShot, "4921872723", "seconds")
+
+	r.requestBegins(id, "session_a", "")
+	c.advance(250 * time.Microsecond)
+	r.requestEnds(id, "session_a")
+
+	released := sink.ofType(t, EventSessionReleased, 1)[0]
+	require.Equal(t, float64(0), released["duration_ms"])
+	require.Equal(t, "1230468", released["fee_wei_total"], "a quarter of a millisecond at 4921872723 wei a second")
 }
 
 func TestAFixedPriceSessionIsWorthItsOnePrice(t *testing.T) {
