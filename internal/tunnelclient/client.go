@@ -62,8 +62,10 @@ type Config struct {
 	Price    string
 	Currency string
 	Unit     string
-	// InsecureTLS skips certificate verification toward the orchestrator,
-	// which serves a self-signed certificate by default.
+	// InsecureTLS skips certificate verification toward the orchestrator. A
+	// go-livepeer orchestrator serves a self-signed certificate and needs
+	// it; a livepeer/node behind a reverse proxy has one an authority
+	// signed, and the credential must not go to anything else.
 	InsecureTLS bool
 
 	Logger *slog.Logger
@@ -151,7 +153,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Health != "" && !strings.HasPrefix(cfg.Health, "/") {
 		return nil, fmt.Errorf("health must be a root-relative path")
 	}
-	tlsConfig := &tls.Config{InsecureSkipVerify: cfg.InsecureTLS} //nolint:gosec // orchestrators self-sign by default
+	tlsConfig := &tls.Config{InsecureSkipVerify: cfg.InsecureTLS} //nolint:gosec // opt-in, for an orchestrator that self-signs
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	director := proxy.Director
 	logger := cfg.Logger

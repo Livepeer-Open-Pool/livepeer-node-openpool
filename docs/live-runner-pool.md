@@ -387,7 +387,7 @@ Go tests beside `ai/runner/live_runner_test.go` and `server/ai_http_test.go`, wi
 ## Deferred and known limits
 
 - **Session events to the app.** The orchestrator tells a runner when a session is reserved and released over a small channel (`o2r`). The command does not read it, so an app behind the command learns a session ended only when its media channels close. Forwarding these events to the app is a later addition to the command.
-- **TLS verification.** The command defaults to `-insecure true` because orchestrators self-sign, so a member's credential is sent without verifying the server.
+- **TLS verification.** The command defaults to `-insecure true` because orchestrators self-sign, so a member's credential is sent without verifying the server. (No longer so in this repository: its command checks the certificate unless given `-insecure`. See [tunnel.md](tunnel.md).)
 - **Capacity.** v1 trusts the registered `capacity`, checked only by the pool service's probe.
 - **Attestation.** `version` is self-reported.
 - **Customer data.** An untrusted runner sees customer inputs and outputs and can return bad results; probing and scoring are the only defence.

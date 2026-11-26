@@ -33,7 +33,7 @@ func main() {
 		metadata     = flag.String("metadata", "", "Discovery metadata, or @path to read it from a file")
 		label        = flag.String("label", "", "Optional label")
 		version      = flag.String("version", "", "Version string to advertise")
-		insecure     = flag.Bool("insecure", true, "Skip TLS verification toward the orchestrator (self-signed certificates)")
+		insecure     = flag.Bool("insecure", false, "Do not check the orchestrator's certificate. Only for one that serves a self-signed certificate: the machine's credential then goes to whoever answers")
 		verbose      = flag.Bool("v", false, "Debug logging")
 	)
 	flag.Parse()

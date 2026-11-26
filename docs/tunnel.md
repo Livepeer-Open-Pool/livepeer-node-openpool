@@ -5,6 +5,12 @@
 > orchestrator accepts it. After the move to livepeer/node, `openpool-edge` accepts it on the same routes;
 > see [architecture.md](architecture.md). The code is in `internal/tunnelconn`, `internal/tunnelclient` and
 > `cmd/livepeer_runner_tunnel`.
+>
+> **One thing differs from the fork's command.** This repository's `livepeer_runner_tunnel` checks the
+> orchestrator's certificate, where the fork's did not unless told to. A livepeer/node behind a reverse
+> proxy serves a certificate an authority signed, and a machine's credential must go to nothing else.
+> `-insecure` turns the check off, for a go-livepeer orchestrator that serves its own certificate. So a
+> tunnel image built here is for the new arrangement, not for the fork's orchestrator.
 
 A dynamic runner normally needs an address the orchestrator can dial: the
 `runner_url` it registers is where health checks and every proxied request
