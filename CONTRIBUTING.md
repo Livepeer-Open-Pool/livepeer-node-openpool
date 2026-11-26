@@ -55,7 +55,7 @@ The body says why, and what a reader would otherwise have to find out. No attrib
 - **The pool service and the orchestrator share no code.** They talk over the four channels in [docs/live-runner-pool.md](docs/live-runner-pool.md), and nothing else.
 - **The agent trusts nothing it is sent.** A compose file is checked against the agent's own allowlist whoever signed it. A change that widens the allowlist needs its reason in the commit.
 - **A payment is signed once and stored before it is sent.** Nothing may make the pool pay twice.
-- **livepeer/node is used as released.** Nothing here patches it.
+- **livepeer/node is used as released.** Nothing here patches it. `NODE_VERSION` names the release the edge is tested beside; moving it is a change like any other, and `make node-check` says whether the edge still agrees with the node.
 
 ## Pull requests
 

@@ -100,6 +100,7 @@ func (r *Registry) AttachTunnel(runnerID, auth string, conn net.Conn) (*tunnel, 
 	old := run.tunnel
 	run.tunnel = t
 	app := run.app
+	r.notifyLocked()
 	r.mu.Unlock()
 
 	old.closeWithReason("replaced")
@@ -113,6 +114,7 @@ func (r *Registry) watchTunnel(t *tunnel, app string) {
 	r.mu.Lock()
 	if run := r.runners[t.runnerID]; run != nil && run.tunnel == t {
 		run.tunnel = nil
+		r.notifyLocked()
 	}
 	r.mu.Unlock()
 	t.finish()

@@ -13,3 +13,4 @@ openpool-compose.key
 .beads-credential-key
 .beads/proxieddb/
 /bin/
+/.node/

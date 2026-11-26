@@ -2,9 +2,9 @@
 // orchestrator is an unmodified livepeer/node. It holds their tunnels and
 // asks the pool service who may join. See docs/architecture.md.
 //
-// This is the first part of it. It does not yet register runners with the
-// node, take the pool service's commands, or report sessions: those are the
-// steps after it in MIGRATION-PLAN.md.
+// It is not finished. It does not yet take the pool service's commands, test
+// runners or report sessions: those are the steps after this in
+// MIGRATION-PLAN.md, and docs/edge.md says what is built.
 package main
 
 import (
@@ -49,9 +49,26 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	registrar, err := edge.NewRegistrar(registry, edge.NodeOptions{
+		URL:             cfg.NodeURL,
+		BootstrapSecret: cfg.BootstrapSecret,
+		RunnerBaseURL:   cfg.RunnerURL,
+		Version:         "openpool-edge",
+		Logger:          log,
+	})
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go registry.Run(ctx.Done())
+	// It unregisters from the node when ctx ends, which run waits for below.
+	withdrawn := make(chan struct{})
+	go func() {
+		defer close(withdrawn)
+		registrar.Run(ctx)
+	}()
 
 	public := &http.Server{Addr: cfg.Listen, Handler: registry.PublicHandler(), ReadHeaderTimeout: 10 * time.Second}
 	runners := &http.Server{Addr: cfg.RunnerListen, Handler: registry.RunnerHandler(), ReadHeaderTimeout: 10 * time.Second}
@@ -63,15 +80,18 @@ func run(log *slog.Logger) error {
 			}
 		}()
 	}
-	log.Info("openpool-edge listening", "members", cfg.Listen, "runners", cfg.RunnerListen, "admit", cfg.AdmitURL)
+	log.Info("openpool-edge listening", "members", cfg.Listen, "runners", cfg.RunnerListen, "admit", cfg.AdmitURL, "node", cfg.NodeURL)
 
 	select {
 	case err := <-failed:
 		return err
 	case <-ctx.Done():
 	}
-	// Tunnels are long-lived connections a graceful shutdown would wait on
-	// for ever: end them, then stop.
+	// The node is told first, so that it stops sending work here. Tunnels are
+	// long-lived connections a graceful shutdown would wait on for ever: end
+	// them, then stop.
+	stop()
+	<-withdrawn
 	registry.Close()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

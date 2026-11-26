@@ -75,26 +75,33 @@ func TestAWebhookNeedsAnAddressAndTheSecret(t *testing.T) {
 
 func TestConfigFromEnv(t *testing.T) {
 	set := func(t *testing.T, values map[string]string) {
-		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL"} {
+		for _, name := range []string{"LISTEN", "RUNNER_LISTEN", "PUBLIC_URL", "ADMIT_URL", "POOL_SECRET", "POOL_SECRET_FILE", "ADMIT_TIMEOUT", "ORCH_ADDRESS", "HEARTBEAT_INTERVAL", "HEARTBEAT_TTL", "NODE_URL", "BOOTSTRAP_SECRET", "RUNNER_URL"} {
 			t.Setenv("OPENPOOL_EDGE_"+name, values[name])
 		}
 	}
 
 	t.Run("the least it needs", func(t *testing.T) {
-		set(t, map[string]string{"PUBLIC_URL": "https://orch.example/", "ADMIT_URL": "http://openpool:8090/v1/orchestrator/admit", "POOL_SECRET": "s3cret"})
+		set(t, map[string]string{
+			"PUBLIC_URL": "https://orch.example/", "ADMIT_URL": "http://openpool:8090/v1/orchestrator/admit", "POOL_SECRET": "s3cret",
+			"NODE_URL": "http://orchestrator:8935", "BOOTSTRAP_SECRET": "b00t", "RUNNER_URL": "http://edge:8946/",
+		})
 		cfg, err := ConfigFromEnv()
 		require.NoError(t, err)
 		require.Equal(t, Config{
 			Listen: "127.0.0.1:8945", RunnerListen: "127.0.0.1:8946",
 			PublicURL: "https://orch.example", AdmitURL: "http://openpool:8090/v1/orchestrator/admit", PoolSecret: "s3cret",
 			AdmitTimeout: 5 * time.Second, HeartbeatInterval: 5 * time.Second, HeartbeatTTL: 20 * time.Second,
+			NodeURL: "http://orchestrator:8935", BootstrapSecret: "b00t", RunnerURL: "http://edge:8946",
 		}, cfg)
 	})
 
 	t.Run("a secret from a file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "pool_secret")
 		require.NoError(t, os.WriteFile(path, []byte("from-a-file\n"), 0o600))
-		set(t, map[string]string{"PUBLIC_URL": "https://orch.example", "ADMIT_URL": "http://openpool:8090/admit", "POOL_SECRET_FILE": path})
+		set(t, map[string]string{
+			"PUBLIC_URL": "https://orch.example", "ADMIT_URL": "http://openpool:8090/admit", "POOL_SECRET_FILE": path,
+			"NODE_URL": "http://orchestrator:8935", "BOOTSTRAP_SECRET": "b00t", "RUNNER_URL": "http://edge:8946",
+		})
 		cfg, err := ConfigFromEnv()
 		require.NoError(t, err)
 		require.Equal(t, "from-a-file", cfg.PoolSecret)
@@ -109,6 +116,7 @@ func TestConfigFromEnv(t *testing.T) {
 		require.Error(t, err)
 		for _, part := range []string{
 			"OPENPOOL_EDGE_PUBLIC_URL must be", "OPENPOOL_EDGE_ADMIT_URL is required", "OPENPOOL_EDGE_POOL_SECRET is required",
+			"OPENPOOL_EDGE_NODE_URL is required", "OPENPOOL_EDGE_BOOTSTRAP_SECRET is required", "OPENPOOL_EDGE_RUNNER_URL is required",
 			"OPENPOOL_EDGE_ADMIT_TIMEOUT must be", "OPENPOOL_EDGE_ORCH_ADDRESS must be", "HEARTBEAT_TTL must be longer", "must differ",
 		} {
 			require.ErrorContains(t, err, part)

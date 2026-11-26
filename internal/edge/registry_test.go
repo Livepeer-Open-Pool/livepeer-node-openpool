@@ -155,6 +155,9 @@ func TestRegistrationsRefusedBeforeThePoolServiceIsAsked(t *testing.T) {
 		{"no app", func(h *HeartbeatRequest) { h.App = "" }, "c", http.StatusBadRequest, "app must be trimmed"},
 		{"an unknown mode", func(h *HeartbeatRequest) { h.Mode = "batch" }, "c", http.StatusBadRequest, `mode must be "persistent" or "single-shot"`},
 		{"a negative capacity", func(h *HeartbeatRequest) { h.Capacity = -1 }, "c", http.StatusBadRequest, "capacity must be >= 0"},
+		{"more capacity than the node takes", func(h *HeartbeatRequest) { h.Capacity = 10001 }, "c", http.StatusBadRequest, "capacity must be at most 10000"},
+		{"negative GPU memory", func(h *HeartbeatRequest) { h.GPU = &GPU{VRAMMB: -1} }, "c", http.StatusBadRequest, "gpu.vram_mb must be >= 0"},
+		{"a proxy", func(h *HeartbeatRequest) { h.Proxy = true }, "c", http.StatusBadRequest, "proxy is not supported for pool runners"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -314,7 +317,6 @@ func TestWhatARunnerWasAdmittedAsIsFrozen(t *testing.T) {
 		"mode":     func(h *HeartbeatRequest) { h.Mode = ModePersistent },
 		"version":  func(h *HeartbeatRequest) { h.Version = "2.0.0" },
 		"label":    func(h *HeartbeatRequest) { h.Label = "mine" },
-		"proxy":    func(h *HeartbeatRequest) { h.Proxy = true },
 		"metadata": func(h *HeartbeatRequest) { h.Metadata = "{}" },
 		"gpu":      func(h *HeartbeatRequest) { h.GPU = &GPU{Name: "H100"} },
 	}
@@ -331,7 +333,8 @@ func TestWhatARunnerWasAdmittedAsIsFrozen(t *testing.T) {
 	require.Equal(t, 2, r.Runners()[0].CapacityRegistered)
 	require.NoError(t, beat(func(h *HeartbeatRequest) { h.Capacity = 2; h.Status = "unavailable"; h.SessionIDs = []string{"s1"} }))
 	require.Equal(t, 2, r.Runners()[0].Capacity)
-	require.Equal(t, []string{"s1"}, r.Runners()[0].SessionIDs)
+	require.Equal(t, "unavailable", r.Runners()[0].Status)
+	require.Empty(t, r.Runners()[0].SessionIDs, "a runner's own account of its sessions is not the one that counts")
 }
 
 func TestOnlyTheHeartbeatSecretKeepsARunnerRegistered(t *testing.T) {

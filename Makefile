@@ -1,16 +1,19 @@
 # What CI runs, and what to run before pushing. `make help` lists the targets.
-.PHONY: help check go-check web-deps web-check build test fmt
+.PHONY: help check go-check node-check web-deps web-check build test fmt
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
 
-check: go-check web-check ## Everything CI runs
+check: go-check node-check web-check ## Everything CI runs
 
 go-check: ## Go: formatting, build, vet and tests
 	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then echo "not formatted (run make fmt):"; echo "$$unformatted"; exit 1; fi
 	go build ./...
 	go vet ./...
 	go test ./...
+
+node-check: ## The edge beside a real livepeer/node, at the release NODE_VERSION names (downloads it once)
+	OPENPOOL_TEST_NODE_BIN="$$(tools/fetch-node.sh)" go test -count=1 ./internal/edge
 
 web-deps: ## Install the sites' dependencies as the lockfile has them
 	pnpm -C web install --frozen-lockfile

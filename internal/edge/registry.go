@@ -52,6 +52,8 @@ const (
 	runnerIDRandomBytes      = 5
 	maxMetadataBytes         = 1024
 	maxMemberIDBytes         = 128
+	// maxCapacity is livepeer/node's limit on an app's capacity.
+	maxCapacity = 10000
 )
 
 var runnerIDEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -172,6 +174,10 @@ type Registry struct {
 	mu          sync.Mutex
 	runners     map[string]*runner
 	prices      map[string]Price
+	// changed is signalled when what the node should be told may have
+	// changed: a runner came or went, changed state or status, or gained or
+	// lost its tunnel.
+	changed chan struct{}
 }
 
 // runner is one registered runner. Everything in it is guarded by the
@@ -197,7 +203,11 @@ type runner struct {
 	capacity           int
 	registeredCapacity int
 	status             string
-	sessionIDs         []string
+
+	// nodeSessions are the sessions livepeer/node holds on this runner, as its
+	// last answer listed them. The node's account is the one that counts: what
+	// a runner says about its own sessions is not kept.
+	nodeSessions []string
 
 	price         Price
 	remoteAddr    string
@@ -236,6 +246,7 @@ func NewRegistry(opts Options) (*Registry, error) {
 		now:         opts.Now,
 		runners:     make(map[string]*runner),
 		prices:      make(map[string]Price),
+		changed:     make(chan struct{}, 1),
 	}, nil
 }
 
@@ -272,9 +283,11 @@ func (r *Registry) Heartbeat(req HeartbeatRequest, auth, remoteAddr string) (*He
 	if err := run.frozen(req); err != nil {
 		return nil, err
 	}
+	if run.status != req.Status || run.capacity != req.Capacity {
+		r.notifyLocked()
+	}
 	run.status = req.Status
 	run.capacity = req.Capacity
-	run.sessionIDs = append([]string(nil), req.SessionIDs...)
 	run.lastHeartbeat = now
 	return r.responseLocked(run, ""), nil
 }
@@ -340,13 +353,13 @@ func (r *Registry) register(req HeartbeatRequest, credential, remoteAddr string)
 		capacity:           req.Capacity,
 		registeredCapacity: req.Capacity,
 		status:             req.Status,
-		sessionIDs:         append([]string(nil), req.SessionIDs...),
 		price:              price,
 		remoteAddr:         remoteAddr,
 		registeredAt:       now,
 		lastHeartbeat:      now,
 	}
 	r.runners[run.id] = run
+	r.notifyLocked()
 	r.log.Info("runner registered", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "state", run.state, "remote_addr", remoteAddr)
 	return r.responseLocked(run, run.heartbeatSecret), nil
 }
@@ -359,9 +372,8 @@ func (r *Registry) responseLocked(run *runner, secret string) *HeartbeatResponse
 		HeartbeatInterval: r.interval.String(),
 		HeartbeatTTL:      r.ttl.String(),
 		HeartbeatSecret:   secret,
-		// The edge's own account of the runner's sessions, which is none
-		// until it routes work.
-		SessionIDs: []string{},
+		// The node's account of the runner's sessions, not the runner's own.
+		SessionIDs: append([]string{}, run.nodeSessions...),
 		PriceInfo:  &price,
 	}
 }
@@ -420,6 +432,7 @@ func (r *Registry) removeLocked(run *runner, reason string) *tunnel {
 	delete(r.runners, run.id)
 	t := run.tunnel
 	run.tunnel = nil
+	r.notifyLocked()
 	r.log.Info("runner removed", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "reason", reason)
 	return t
 }
@@ -501,7 +514,41 @@ func (r *Registry) SetPrices(prices map[string]Price) error {
 			run.price = price
 		}
 	}
+	r.notifyLocked()
 	return nil
+}
+
+// SetState moves a runner between probation, active and suspended. Leaving
+// active does not end the sessions the runner has: the node stops giving it
+// new ones and lets those finish.
+func (r *Registry) SetState(runnerID, state, reason string) error {
+	if !ValidState(state) {
+		return refuse(http.StatusBadRequest, "state must be probation, active or suspended")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run := r.runners[runnerID]
+	if run == nil || r.expiredLocked(run, r.now()) {
+		return refuse(http.StatusNotFound, "runner not found")
+	}
+	if run.state == state {
+		return nil
+	}
+	r.log.Info("runner state changed", "runner_id", run.id, "app", run.app, "member_id", run.memberID, "from", run.state, "to", state, "reason", reason)
+	run.state = state
+	r.notifyLocked()
+	return nil
+}
+
+// Changed is signalled when what the node should be told may have changed.
+// Signals are merged: one wake-up may stand for several changes.
+func (r *Registry) Changed() <-chan struct{} { return r.changed }
+
+func (r *Registry) notifyLocked() {
+	select {
+	case r.changed <- struct{}{}:
+	default: // one is already waiting to be read
+	}
 }
 
 // Runners lists every registered runner in every state, by id.
@@ -510,7 +557,7 @@ func (r *Registry) Runners() []RunnerInfo {
 	defer r.mu.Unlock()
 	out := make([]RunnerInfo, 0, len(r.runners))
 	for _, run := range r.runners {
-		sessions := append([]string{}, run.sessionIDs...)
+		sessions := append([]string{}, run.nodeSessions...)
 		out = append(out, RunnerInfo{
 			RunnerID:           run.id,
 			MemberID:           run.memberID,
@@ -523,6 +570,7 @@ func (r *Registry) Runners() []RunnerInfo {
 			Version:            run.version,
 			Capacity:           run.capacity,
 			CapacityRegistered: run.registeredCapacity,
+			CapacityUsed:       len(run.nodeSessions),
 			PriceInfo:          run.price,
 			Tunnel:             true,
 			TunnelConnected:    run.tunnel != nil,
@@ -573,6 +621,17 @@ func normalize(req HeartbeatRequest) (HeartbeatRequest, error) {
 	}
 	if req.Capacity == 0 {
 		req.Capacity = 1
+	}
+	// One entry livepeer/node refuses gets the whole heartbeat refused, and
+	// with it every member's runner. So nothing it would refuse is let in.
+	if req.Capacity > maxCapacity {
+		return req, fmt.Errorf("capacity must be at most %d", maxCapacity)
+	}
+	if req.GPU != nil && req.GPU.VRAMMB < 0 {
+		return req, fmt.Errorf("gpu.vram_mb must be >= 0")
+	}
+	if req.Proxy {
+		return req, fmt.Errorf("proxy is not supported for pool runners")
 	}
 	req.GPU = cloneGPU(req.GPU)
 	return req, nil

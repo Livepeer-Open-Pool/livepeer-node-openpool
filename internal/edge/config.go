@@ -30,6 +30,14 @@ type Config struct {
 	OrchAddress       string
 	HeartbeatInterval time.Duration
 	HeartbeatTTL      time.Duration
+
+	// NodeURL is livepeer/node's listener on the network the edge shares with
+	// it, and BootstrapSecret the node's BootstrapSecretFile.
+	NodeURL         string
+	BootstrapSecret string
+	// RunnerURL is RunnerListen as the node reaches it. The node must be
+	// allowed to call it: its RunnerGrants names this address.
+	RunnerURL string
 }
 
 // ConfigFromEnv reads the configuration and reports everything wrong with it
@@ -86,6 +94,9 @@ func ConfigFromEnv() (Config, error) {
 		OrchAddress:       get("ORCH_ADDRESS", "", false),
 		HeartbeatInterval: duration("HEARTBEAT_INTERVAL", defaultHeartbeatInterval),
 		HeartbeatTTL:      duration("HEARTBEAT_TTL", defaultHeartbeatTTL),
+		NodeURL:           httpURL("NODE_URL", true),
+		BootstrapSecret:   get("BOOTSTRAP_SECRET", "", true),
+		RunnerURL:         httpURL("RUNNER_URL", true),
 	}
 	if cfg.OrchAddress != "" && !hexAddress.MatchString(cfg.OrchAddress) {
 		problems = append(problems, "OPENPOOL_EDGE_ORCH_ADDRESS must be an address: 0x and 40 hex digits")

@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   go:
-    name: make go-check
+    name: make go-check node-check
     runs-on: xode-linux-x64
     timeout-minutes: 20
     steps:
@@ -43,6 +43,9 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: make go-check
+      # Downloads the livepeer/node release NODE_VERSION names and runs the
+      # edge beside it.
+      - run: make node-check
 
   web:
     name: make web-check
