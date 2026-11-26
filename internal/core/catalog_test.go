@@ -47,6 +47,7 @@ func TestAppDefinitionIsValidated(t *testing.T) {
 		"free":                    func(in *core.AppInput) { in.Price.Amount = "0" },
 		"price not a number":      func(in *core.AppInput) { in.Price.Amount = "cheap" },
 		"unknown unit":            func(in *core.AppInput) { in.Price.Unit = "minute" },
+		"a unit the node refuses": func(in *core.AppInput) { in.Price.Unit = "720p" },
 		"no version":              func(in *core.AppInput) { in.RequiredVersion = "" },
 		"image by tag":            func(in *core.AppInput) { in.Container.Image = "vllm/vllm-openai:latest" },
 		"image digest too short":  func(in *core.AppInput) { in.Container.Image = "vllm/vllm-openai@sha256:abc" },

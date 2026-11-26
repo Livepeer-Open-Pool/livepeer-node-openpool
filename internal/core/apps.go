@@ -21,7 +21,7 @@ const (
 // Price is what the orchestrator charges for an app, in US dollars.
 type Price struct {
 	Amount string `json:"price"`
-	// Unit is "hour", "720p" (an hour of 720p video) or "fixed" (per request).
+	// Unit is "hour" (an hour a session is open) or "fixed" (per request).
 	Unit string `json:"unit"`
 }
 
@@ -130,9 +130,11 @@ func validatePrice(p Price) (Price, error) {
 		return p, invalidf("price must be a positive number")
 	}
 	switch p.Unit {
-	case "hour", "720p", "fixed":
+	case "hour", "fixed":
 	default:
-		return p, invalidf("price unit must be hour, 720p, or fixed")
+		// A price per 720p-equivalent hour was go-livepeer's; livepeer/node
+		// refuses it, and with it the whole price table.
+		return p, invalidf("price unit must be hour or fixed")
 	}
 	return p, nil
 }

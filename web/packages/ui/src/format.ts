@@ -27,7 +27,6 @@ export const shortAddress = (address: Address | string): TemplateResult =>
 
 const unitLabel: Readonly<Record<Price["unit"], string>> = {
   hour: "per hour",
-  "720p": "per 720p-equivalent hour",
   fixed: "per request",
 }
 

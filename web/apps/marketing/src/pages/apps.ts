@@ -26,7 +26,7 @@ export const appsPage: Route = {
         <dl class="glossary">
           <div>
             <dt>Price</dt>
-            <dd>What customers pay the orchestrator, in US dollars: per hour a session is open, per hour of 720p-equivalent video, or per request. Members are paid in ETH from what the orchestrator earns.</dd>
+            <dd>What customers pay the orchestrator, in US dollars: per hour a session is open, or per request. Members are paid in ETH from what the orchestrator earns.</dd>
           </div>
           <div>
             <dt>Runs on</dt>

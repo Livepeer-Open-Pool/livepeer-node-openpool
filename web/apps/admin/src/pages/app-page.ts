@@ -168,7 +168,6 @@ export class AppPage extends SitePage {
               Charged
               <select name="unit">
                 <option value="hour" ?selected=${price.unit === "hour"}>per hour of session</option>
-                <option value="720p" ?selected=${price.unit === "720p"}>per 720p-equivalent hour</option>
                 <option value="fixed" ?selected=${price.unit === "fixed"}>per request</option>
               </select>
             </label>

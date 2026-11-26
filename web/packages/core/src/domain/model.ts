@@ -56,7 +56,7 @@ export const PoolInfo = Schema.Struct({
 })
 export type PoolInfo = typeof PoolInfo.Type
 
-export const PriceUnit = Schema.Literal("hour", "720p", "fixed")
+export const PriceUnit = Schema.Literal("hour", "fixed")
 export type PriceUnit = typeof PriceUnit.Type
 
 /** A price in US dollars per unit. The amount stays a decimal string. */

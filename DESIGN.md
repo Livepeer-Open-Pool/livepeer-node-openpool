@@ -223,7 +223,7 @@ A member whose application is approved in two regions is two independent members
 | --- | --- |
 | Name | the Live Runner app name customers ask for, e.g. `vllm/qwen2.5-7b-instruct` |
 | Mode | single-shot or persistent |
-| Price | amount, USD, per hour, per 720p, or fixed. Becomes the orchestrator's price for the app |
+| Price | amount, USD, per hour or fixed (per request). Becomes the orchestrator's price for the app |
 | Container | image pinned by digest, arguments, environment, the port the app listens on, its health path, GPU count, shared memory, a cache volume for model files |
 | Required version | the string runners must report. A version is the string and the container together and they change in one action, which starts a [rollout](#tests-promotion-and-suspension) |
 | Eligible GPUs | which supported models may be assigned it |
