@@ -92,6 +92,8 @@ make node-check   # the edge beside a real livepeer/node; downloads the release 
 make check        # everything CI runs: go-check, node-check and web-check
 ```
 
+`make node-check` includes the contract between the three services: the pool service run as a process, beside the real livepeer/node and the edge, taking one member from applying to an approved payout batch ([`internal/edge/contract_test.go`](internal/edge/contract_test.go)).
+
 Three kinds of test are not in `make check`:
 
 - **Against a real Docker daemon.** `OPENPOOL_DOCKER_TEST=1 go test ./internal/agent -run RealDocker`, and the agent's real image with `OPENPOOL_TEST_AGENT_IMAGE` and `OPENPOOL_TEST_TUNNEL_IMAGE` set for `go test ./internal/api -run AgentImageOnRealDocker`.
