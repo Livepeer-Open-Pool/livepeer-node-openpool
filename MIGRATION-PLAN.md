@@ -109,7 +109,16 @@ The three sites. The pool service's API, database, tests, payout rule, batches a
 
 Decided: **each region's node has a redemption wallet of its own, and the pool service reads the pot from the chain.** An operator with three regions has three redemption wallets and three payout wallets; the regions still share nothing but the session secret.
 
-The pool service already has an RPC connection and go-ethereum for payouts. It reads TicketBroker's `WinningTicketRedeemed` logs for the orchestrator's address, keeps those whose transaction was sent by the pool node's wallet, and records each under its transaction hash and log index. That is one row in the existing `redemptions` table, with no change to its shape. It reads up to the finalized block and remembers where it stopped.
+The pool service already has an RPC connection and go-ethereum for payouts. It reads TicketBroker's `WinningTicketTransfer` logs for the orchestrator's address, keeps those whose transaction was sent by the pool node's wallet, and records each under its transaction hash and log index. That is one row in the existing `redemptions` table, with no change to its shape. It reads up to the finalized block and remembers where it stopped, in one new table of one row.
+
+As built (`internal/ledger/chain.go`), with four things the first plan did not say:
+
+- **The log read is the transfer, not `WinningTicketRedeemed`.** TicketBroker writes both. The second carries the ticket's face value; the first carries what was actually moved, which is less when the customer's deposit and reserve ran short. A pool must not pay out money the orchestrator did not get.
+- **The round of a redemption comes from RoundsManager's `NewRound` logs**, read over the same blocks. TicketBroker redeems only in an initialized round, so the last `NewRound` before a redemption names its round, and no archive node is needed. This is the same round the node reports (its last initialized round).
+- **A window waits for the chain.** It is not closed until the chain has been read into the round after its last, so its pot is complete. On Arbitrum One the finalized block is about seventeen minutes behind the newest. An Ethereum node that stops answering therefore holds payouts back, and the service's log says so on every pass.
+- **Reading starts at the finalized block the first time the service runs with a redemption wallet.** What was redeemed before that is not looked for.
+
+A redemption reported both by an orchestrator's event and by the chain is counted once, by its transaction hash, whichever arrives first.
 
 Why not read the node's database instead (`livepeer orchestrator redemptions` prints it as JSON): that file's layout is on its fifth migration at v1.0.10, and the pool would depend on each one. The chain's event does not change.
 
@@ -156,7 +165,7 @@ Before the window:
 In the window:
 
 1. Pause the apps on the admin site, so no new work starts.
-2. Look at the old orchestrator's queue of winning tickets. If it is empty, stop it. If not, leave it running as a service of its own, without Traefik labels, until it has redeemed them; its redemptions still arrive through Kafka and the new stack's come from the chain, so nothing is counted twice.
+2. Look at the old orchestrator's queue of winning tickets. If it is empty, stop it. If not, leave it running as a service of its own, without Traefik labels, until it has redeemed them; its redemptions still arrive through Kafka and the new stack's come from the chain, from another wallet, so nothing is counted twice.
 3. `docker compose pull && docker compose up -d` with the new files: node, edge, the new pool service. Redpanda is untouched.
 4. The pool service now names the new tunnel image. Within a minute each agent replaces its tunnels, which register with the edge, are tested and go active.
 5. Check: the node's `/readyz`; `curl https://<ORCH_HOST>/discovery` without `-k`; one paid request from a test client; its session in the ledger.

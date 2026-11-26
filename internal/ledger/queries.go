@@ -96,8 +96,10 @@ func (l *Ledger) Fees(ctx context.Context, first, last int64) ([]MemberFees, err
 	return out, nil
 }
 
-// Redeemed is the face value of the tickets the node redeemed in rounds
-// first to last: the pot for that span.
+// Redeemed is what the tickets the node redeemed in rounds first to last
+// paid: the pot for that span. (The column is named for the face value the
+// orchestrator's events report; read from the chain it is the amount
+// TicketBroker moved, which is the face value unless the customer ran short.)
 func (l *Ledger) Redeemed(ctx context.Context, first, last int64) (*big.Int, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT face_value_wei FROM redemptions WHERE round >= ? AND round <= ?`, first, last)
 	if err != nil {

@@ -58,7 +58,7 @@ The pool service and go-livepeer share no code. `pool/` has its own `go.mod`, so
 | App versions | A new required version applies to new registrations at once; runners on the old one get a deadline, then are suspended. |
 | Reassigning | Running sessions finish before a machine switches app. |
 | Machines later | A member may request more machines (needs approval) and remove their own freely. |
-| Earnings pot | What the region's node redeemed, known from the node itself, not looked up on-chain. Each node redeems its own tickets. A ticket counts in the round it was redeemed. |
+| Earnings pot | What the region's node redeemed. Each node redeems its own tickets. A ticket counts in the round it was redeemed. The fork's orchestrator reports each redemption itself; beside livepeer/node, which reports none, the service reads them from the chain by the node's redemption wallet ([how](docs/pool-service.md#the-pot-beside-livepeernode)). |
 | Payout window | 7 rounds. |
 | Payout rule | Every member is paid `pot × (1 − commission) × member's fees ÷ all fees`. The commission is the orchestrator's and defaults to 15%. The operator's own machines are paid like anyone's if they join as a member. |
 | Minimum payout | None. Whatever was earned in a window is paid. |
@@ -83,7 +83,7 @@ The pool service and go-livepeer share no code. `pool/` has its own `go.mod`, so
 - **Test:** the operator's check that a runner really serves its app, run through an unpaid probe session.
 - **Round:** a Livepeer round. Every earnings event is stamped with the round it happened in.
 - **Window:** 7 consecutive rounds.
-- **Pot:** the face value of the winning tickets the region's node redeemed during a window.
+- **Pot:** what the winning tickets the region's node redeemed during a window paid.
 - **Batch:** the list of payments for one window.
 
 ## One member, start to finish
@@ -338,7 +338,7 @@ A machine with nothing running is told the new version at once. A runner the ope
 
 Events can also be uploaded to `POST /v1/orchestrator/events` with the pool secret, as a JSON array or one event per line. The orchestrator writes any event it had to drop to its log whole; this is how such events are put back. Uploading an event twice changes nothing.
 
-**Pot.** Each ticket the node redeems arrives as an event with its value and round. The pot for a window is the sum over its rounds.
+**Pot.** Each ticket the node redeems arrives as an event with its value and round, or, beside livepeer/node, is read from the chain's finalized blocks. The pot for a window is the sum over its rounds. When the chain is read, a window also waits until it has been read past the window's last round.
 
 **Windows.** Windows are consecutive blocks of 7 rounds, counted from the first round the pool saw. The service reads the current round from the orchestrator. When it passes the end of a window, the service waits a settle delay (ten minutes by default) for events still in flight, then closes the window and builds its batch. A closed window is settled: an event that arrives late for one of its rounds is booked in the window still open, where it will be paid. A service that was down through several windows closes them one after another when it comes back.
 

@@ -15,6 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	ethcommon "github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/ethclient"
+
 	"github.com/Livepeer-Open-Pool/pool/internal/api"
 	"github.com/Livepeer-Open-Pool/pool/internal/auth"
 	"github.com/Livepeer-Open-Pool/pool/internal/compose"
@@ -31,6 +34,10 @@ import (
 // orchestrator regardless of changes. An orchestrator that restarted has
 // lost its price table and gets it back within this long.
 const pricePushInterval = time.Minute
+
+// chainPassTimeout bounds one reading of the chain for redemptions, so an
+// Ethereum node that hangs does not hold up payments.
+const chainPassTimeout = time.Minute
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -109,9 +116,28 @@ func run(log *slog.Logger) error {
 	} else {
 		log.Warn("no payout wallet configured: batches are built and can be approved, and nothing is paid. Set OPENPOOL_ETH_RPC_URL and OPENPOOL_PAYOUT_KEYSTORE")
 	}
-	payer := payouts.New(db, books, service.Settings, orch, wallet, sender, payouts.Config{
-		RegionName: cfg.RegionName, AdminURL: cfg.AdminURL, SettleDelay: cfg.SettleDelay,
-	}, log)
+	payoutConfig := payouts.Config{RegionName: cfg.RegionName, AdminURL: cfg.AdminURL, SettleDelay: cfg.SettleDelay}
+	var pot *ledger.ChainReader
+	if cfg.ChainPotConfigured() {
+		// Dialling an HTTP address makes no request: an Ethereum node that is
+		// down now is one the reader keeps asking.
+		client, err := ethclient.Dial(cfg.EthRPCURL)
+		if err != nil {
+			return fmt.Errorf("Ethereum node: %w", err)
+		}
+		defer client.Close()
+		pot = ledger.NewChainReader(books, client, ledger.ChainConfig{
+			ChainID:      int64(cfg.ChainID),
+			Controller:   ethcommon.HexToAddress(cfg.ControllerAddress),
+			Orchestrator: ethcommon.HexToAddress(cfg.OrchestratorAddress),
+			Wallet:       ethcommon.HexToAddress(cfg.RedemptionWallet),
+		})
+		payoutConfig.Chain = pot
+		log.Info("the pot is read from the chain", "orchestrator", cfg.OrchestratorAddress, "redemption_wallet", cfg.RedemptionWallet, "chain_id", cfg.ChainID)
+	} else {
+		log.Warn("no redemption wallet configured: the pot is only what the orchestrator's events report, and livepeer/node reports none. Set OPENPOOL_REDEMPTION_WALLET and OPENPOOL_ORCHESTRATOR_ADDRESS")
+	}
+	payer := payouts.New(db, books, service.Settings, orch, wallet, sender, payoutConfig, log)
 
 	prober, err := orchestrator.NewProber(cfg.OrchestratorProbeURL, cfg.PoolSecret, cfg.OrchestratorInsecureTLS)
 	if err != nil {
@@ -181,6 +207,14 @@ func run(log *slog.Logger) error {
 		for {
 			select {
 			case <-ticker.C:
+				if pot != nil {
+					pass, cancel := context.WithTimeout(ctx, chainPassTimeout)
+					err := pot.Scan(pass)
+					cancel()
+					if err != nil {
+						log.Warn("the chain was not read for redemptions; payout windows wait until it is", "err", err)
+					}
+				}
 				if err := payer.Tick(ctx); err != nil {
 					log.Warn("payouts not moved forward", "err", err)
 				}

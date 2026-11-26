@@ -61,6 +61,8 @@ type pool struct {
 	mail     *testkit.Mailbox
 	settings core.Settings
 	next     int
+	// read is set when the pot is read from the chain.
+	read *chainRead
 }
 
 func newPool(t *testing.T, funds *big.Int) *pool {
@@ -80,11 +82,35 @@ func newPool(t *testing.T, funds *big.Int) *pool {
 
 // service builds a payout service over the pool's database, as a restart would.
 func (p *pool) service(chain payouts.Chain) *payouts.Service {
+	cfg := payouts.Config{
+		RegionName: "US East", AdminURL: "https://admin.open-pool.com",
+		SettleDelay: 10 * time.Minute, ConfirmWait: time.Millisecond, Now: p.clock.Now,
+	}
+	if p.read != nil {
+		cfg.Chain = p.read
+	}
 	return payouts.New(p.db, p.ledger, func(context.Context) (core.Settings, error) { return p.settings, nil }, p.rounds,
-		payouts.NewWallet(chain, p.key, testChainID), p.mail, payouts.Config{
-			RegionName: "US East", AdminURL: "https://admin.open-pool.com",
-			SettleDelay: 10 * time.Minute, ConfirmWait: time.Millisecond, Now: p.clock.Now,
-		}, nil)
+		payouts.NewWallet(chain, p.key, testChainID), p.mail, cfg, nil)
+}
+
+// chainRead is how far the chain has been read for redemptions.
+type chainRead struct {
+	mu    sync.Mutex
+	round int64
+	begun bool
+	err   error
+}
+
+func (c *chainRead) ReadThrough(ctx context.Context) (int64, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.round, c.begun, c.err
+}
+
+func (c *chainRead) set(round int64, begun bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.round, c.begun, c.err = round, begun, err
 }
 
 // member adds a member and returns the address they are paid at.
@@ -561,4 +587,52 @@ func TestOrchestratorThatDoesNotSayTheRoundLeavesWindowsAlone(t *testing.T) {
 	batches, err := p.svc.Batches(p.ctx)
 	require.NoError(t, err)
 	require.Empty(t, batches)
+}
+
+func TestAWindowWaitsUntilTheChainHasBeenReadPastIt(t *testing.T) {
+	p := newPool(t, eth(100))
+	p.read = &chainRead{}
+	p.svc = p.service(p.chain)
+	p.member("mbr_alice", "Alice", core.MemberActive)
+	p.tick()
+	p.fee("mbr_alice", big.NewInt(200), 4100)
+	p.redeemed(eth(2), 4101)
+
+	open := func() bool {
+		t.Helper()
+		_, last, ok, err := p.svc.OpenWindow(p.ctx)
+		require.NoError(t, err)
+		return ok && last == 4106
+	}
+
+	// The window's rounds have passed and its events have had time to arrive,
+	// but the chain has not been read at all.
+	p.closeWindow(4107)
+	require.True(t, open())
+
+	// A reader that has not begun has no round worth believing.
+	p.read.set(4107, false, nil)
+	p.tick()
+	require.True(t, open())
+
+	// Nor is it enough to have read into the window's last round: the round
+	// is not over on the chain that is final.
+	p.read.set(4106, true, nil)
+	p.tick()
+	require.True(t, open())
+
+	// A redemption in the window's last blocks turns up meanwhile.
+	p.redeemed(eth(3), 4106)
+
+	// A database that cannot say how far the reading got closes nothing.
+	p.read.set(4107, true, errors.New("database is locked"))
+	require.ErrorContains(t, p.svc.Tick(p.ctx), "database is locked")
+	require.True(t, open())
+
+	// Read into the next round, every redemption of the window is in its pot.
+	p.read.set(4107, true, nil)
+	p.tick()
+	batch := p.batch("batch_4100")
+	require.Equal(t, payouts.StatusReady, batch.Status)
+	require.Equal(t, eth(5).String(), batch.PotWei)
 }

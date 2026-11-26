@@ -74,6 +74,15 @@ type Config struct {
 	EthRPCURL      string
 	PayoutKeystore string
 	PayoutPassword string
+	// The pot read from the chain, for an orchestrator that does not report
+	// its redemptions (livepeer/node). RedemptionWallet is the account this
+	// region's node redeems tickets with, OrchestratorAddress the on-chain
+	// orchestrator the tickets pay, ControllerAddress the Livepeer protocol's
+	// Controller. Without a RedemptionWallet the pot comes from the
+	// orchestrator's events alone.
+	RedemptionWallet    string
+	OrchestratorAddress string
+	ControllerAddress   string
 	// PayoutInterval is how often windows are checked and payments moved forward.
 	PayoutInterval time.Duration
 	// SettleDelay is how long after a window's last round the window is closed.
@@ -156,8 +165,27 @@ func FromEnv() (*Config, error) {
 	cfg.EthRPCURL = get("ETH_RPC_URL", "", false)
 	cfg.PayoutKeystore = get("PAYOUT_KEYSTORE", "", false)
 	cfg.PayoutPassword = get("PAYOUT_PASSWORD", "", false)
-	if (cfg.EthRPCURL == "") != (cfg.PayoutKeystore == "") {
-		problems = append(problems, "OPENPOOL_ETH_RPC_URL and OPENPOOL_PAYOUT_KEYSTORE go together: set both to pay out, or neither")
+	cfg.RedemptionWallet = get("REDEMPTION_WALLET", "", false)
+	cfg.OrchestratorAddress = get("ORCHESTRATOR_ADDRESS", "", false)
+	cfg.ControllerAddress = get("CONTROLLER_ADDRESS", "", false)
+	switch {
+	case cfg.PayoutKeystore != "" && cfg.EthRPCURL == "":
+		problems = append(problems, "OPENPOOL_PAYOUT_KEYSTORE needs OPENPOOL_ETH_RPC_URL: the Ethereum node payments are sent through")
+	case cfg.EthRPCURL != "" && cfg.PayoutKeystore == "" && cfg.RedemptionWallet == "":
+		problems = append(problems, "OPENPOOL_ETH_RPC_URL is set and nothing uses it: set OPENPOOL_PAYOUT_KEYSTORE to pay out, OPENPOOL_REDEMPTION_WALLET to read the pot from the chain, or neither")
+	}
+	if cfg.RedemptionWallet != "" {
+		if cfg.EthRPCURL == "" {
+			problems = append(problems, "OPENPOOL_REDEMPTION_WALLET needs OPENPOOL_ETH_RPC_URL: the Ethereum node the pot is read from")
+		}
+		if cfg.OrchestratorAddress == "" {
+			problems = append(problems, "OPENPOOL_REDEMPTION_WALLET needs OPENPOOL_ORCHESTRATOR_ADDRESS: the on-chain orchestrator the tickets pay")
+		}
+	}
+	for name, v := range map[string]string{"REDEMPTION_WALLET": cfg.RedemptionWallet, "ORCHESTRATOR_ADDRESS": cfg.OrchestratorAddress, "CONTROLLER_ADDRESS": cfg.ControllerAddress} {
+		if v != "" && !ethAddress.MatchString(v) {
+			problems = append(problems, "OPENPOOL_"+name+" must be an Ethereum address: 0x and 40 hex digits")
+		}
 	}
 	if cfg.RegionID != "" && !regionID.MatchString(cfg.RegionID) {
 		problems = append(problems, "OPENPOOL_REGION_ID must be lowercase letters, digits and dashes, such as us-east")
@@ -174,6 +202,12 @@ func FromEnv() (*Config, error) {
 		problems = append(problems, "OPENPOOL_CHAIN_ID must be a positive number")
 	}
 	cfg.ChainID = chainID
+	if cfg.ControllerAddress == "" && chainID == arbitrumOne {
+		cfg.ControllerAddress = arbitrumOneController
+	}
+	if cfg.RedemptionWallet != "" && cfg.ControllerAddress == "" {
+		problems = append(problems, "OPENPOOL_CONTROLLER_ADDRESS is required to read the pot on a chain other than Arbitrum One")
+	}
 	ttl, err := time.ParseDuration(get("SESSION_TTL", "12h", false))
 	if err != nil || ttl <= 0 {
 		problems = append(problems, "OPENPOOL_SESSION_TTL must be a duration such as 12h")
@@ -197,6 +231,14 @@ func FromEnv() (*Config, error) {
 	return cfg, nil
 }
 
+// Arbitrum One, and the Livepeer protocol's Controller there.
+const (
+	arbitrumOne           = 42161
+	arbitrumOneController = "0xD8E8328501E9645d16Cf49539efC04f734606ee4"
+)
+
+var ethAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
 var regionID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$`)
@@ -208,6 +250,9 @@ func (c *Config) AgentConfigured() bool { return c.TunnelImage != "" }
 func (c *Config) PayoutsConfigured() bool {
 	return c.EthRPCURL != "" && c.PayoutKeystore != ""
 }
+
+// ChainPotConfigured says whether the pot is read from the chain.
+func (c *Config) ChainPotConfigured() bool { return c.RedemptionWallet != "" }
 
 // MailConfigured says whether email can be sent.
 func (c *Config) MailConfigured() bool {

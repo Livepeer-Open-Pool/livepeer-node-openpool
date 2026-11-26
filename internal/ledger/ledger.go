@@ -1,7 +1,8 @@
-// Package ledger turns the orchestrator's events into the pool's books:
-// what each member's runners earned in each round, what the node redeemed,
-// and how much demand each app saw. The events are go-livepeer's
-// (doc/live-runner-pool.md there).
+// Package ledger keeps the pool's books: what each member's runners earned
+// in each round, what the node redeemed, and how much demand each app saw.
+// Earnings and demand come from the orchestrator's events
+// (docs/live-runner-pool.md); what was redeemed comes from those events too,
+// or, beside a livepeer/node, from the chain (chain.go).
 package ledger
 
 import (
@@ -295,6 +296,14 @@ func (l *Ledger) ticketRedeemed(ctx context.Context, tx *sql.Tx, e event) error 
 	}
 	if e.Round <= 0 {
 		return fmt.Errorf("%w: redeemed-ticket event without a round", ErrMalformed)
+	}
+	if e.TxHash != "" {
+		// The same redemption may already have been read from the chain.
+		var read int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM redemptions WHERE lower(tx_hash) = lower(?) AND event_id LIKE ?`,
+			e.TxHash, chainEventPrefix+"%").Scan(&read); err != nil || read > 0 {
+			return err
+		}
 	}
 	round, err := bookRound(ctx, tx, e.Round)
 	if err != nil {

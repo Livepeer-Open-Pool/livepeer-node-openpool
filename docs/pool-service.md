@@ -36,7 +36,10 @@ Configuration comes from `OPENPOOL_*` environment variables. Any of them can be 
 | `OPENPOOL_KAFKA_TOPIC` | | | The orchestrator's `-kafkaOrchestratorTopic`. One topic per region |
 | `OPENPOOL_KAFKA_GROUP` | | `openpool-<region id>` | Consumer group, which is how the service remembers where it stopped reading |
 | `OPENPOOL_KAFKA_USER`, `OPENPOOL_KAFKA_PASSWORD` | | | Sign in to Kafka with SASL over TLS |
-| `OPENPOOL_ETH_RPC_URL` | | | Ethereum node the payout wallet sends through. Set together with the keystore |
+| `OPENPOOL_ETH_RPC_URL` | | | Ethereum node the payout wallet sends through and the pot is read from. Needed by either |
+| `OPENPOOL_REDEMPTION_WALLET` | | | With livepeer/node: the account this region's node redeems tickets with. Setting it makes the service read the pot from the chain |
+| `OPENPOOL_ORCHESTRATOR_ADDRESS` | with the redemption wallet | | The on-chain orchestrator the tickets pay: the node's `OrchestratorAddress` |
+| `OPENPOOL_CONTROLLER_ADDRESS` | off Arbitrum One | Livepeer's Controller on Arbitrum One | The Livepeer protocol's Controller contract, which names the TicketBroker and the RoundsManager |
 | `OPENPOOL_PAYOUT_KEYSTORE` | | | Keystore file of this region's payout wallet |
 | `OPENPOOL_PAYOUT_PASSWORD` | | | The keystore's password; give it as `OPENPOOL_PAYOUT_PASSWORD_FILE` |
 | `OPENPOOL_PAYOUT_INTERVAL` | | `30s` | How often windows are checked and payments moved forward |
@@ -45,6 +48,19 @@ Configuration comes from `OPENPOOL_*` environment variables. Any of them can be 
 Without `OPENPOOL_RESEND_API_KEY` and `OPENPOOL_MAIL_FROM`, email is not sent: notices and the operator's sign-in code are written to the service's log instead. That is for local development only.
 
 Without Kafka, earnings are recorded only from events uploaded to `POST /v1/orchestrator/events`. Without a payout wallet, payout batches are built and can be approved, and nothing is paid.
+
+## The pot, beside livepeer/node
+
+The go-livepeer fork publishes an event for each ticket it redeems, and the pot is their sum. livepeer/node publishes none, so with `OPENPOOL_REDEMPTION_WALLET` set the service reads the chain instead:
+
+- It counts what TicketBroker paid `OPENPOOL_ORCHESTRATOR_ADDRESS` in transactions sent by `OPENPOOL_REDEMPTION_WALLET`, and nothing else. An orchestrator with several regions gives each region's node a wallet of its own, so each region counts only its own node's redemptions.
+- It counts the amount paid, which is the ticket's face value unless the customer's deposit and reserve ran short.
+- It reads only finalized blocks, once per `OPENPOOL_PAYOUT_INTERVAL`, and remembers where it stopped. On Arbitrum One the finalized block is about seventeen minutes behind the newest.
+- It starts at the finalized block the first time it runs with the setting. Earlier redemptions are not looked for.
+- A payout window is not closed until the chain has been read into the round after the window's last. While the Ethereum node does not answer, windows wait, and the log says `the chain was not read for redemptions` on every pass.
+- The Ethereum node must answer `eth_getLogs` and the `finalized` block tag. One that limits how many blocks a query may cover is asked for fewer.
+
+Events of redeemed tickets are still accepted, so the fork's are counted while it runs. A redemption that arrives both ways is counted once.
 
 The orchestrator is started in pool mode, pointing at this service:
 

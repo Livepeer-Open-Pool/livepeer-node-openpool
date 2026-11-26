@@ -88,10 +88,10 @@ func TestPayoutAndKafkaSettings(t *testing.T) {
 	require.Equal(t, 30*time.Second, cfg.PayoutInterval)
 	require.Equal(t, 15*time.Second, cfg.ReconcileInterval)
 
-	// A node without a keystore, or the reverse, is a mistake worth stopping for.
+	// An Ethereum node nothing uses is a mistake worth stopping for.
 	t.Setenv("OPENPOOL_ETH_RPC_URL", "https://arb1.arbitrum.io/rpc")
 	_, err = FromEnv()
-	require.ErrorContains(t, err, "OPENPOOL_ETH_RPC_URL and OPENPOOL_PAYOUT_KEYSTORE go together")
+	require.ErrorContains(t, err, "OPENPOOL_ETH_RPC_URL is set and nothing uses it")
 
 	t.Setenv("OPENPOOL_PAYOUT_KEYSTORE", "/etc/openpool/payout.json")
 	t.Setenv("OPENPOOL_PAYOUT_PASSWORD", "secret")
@@ -129,4 +129,47 @@ func TestAgentSettings(t *testing.T) {
 	t.Setenv("OPENPOOL_REGION_ID", "US East")
 	_, err = FromEnv()
 	require.ErrorContains(t, err, "OPENPOOL_REGION_ID must be lowercase letters, digits and dashes")
+}
+
+func TestThePotReadFromTheChain(t *testing.T) {
+	setRequired(t)
+	cfg, err := FromEnv()
+	require.NoError(t, err)
+	require.False(t, cfg.ChainPotConfigured(), "beside the go-livepeer fork the pot comes from its events")
+
+	// The region's redemption wallet turns it on, and says what else it needs.
+	t.Setenv("OPENPOOL_REDEMPTION_WALLET", "0x52cf000000000000000000000000000000005954")
+	_, err = FromEnv()
+	require.ErrorContains(t, err, "OPENPOOL_REDEMPTION_WALLET needs OPENPOOL_ETH_RPC_URL")
+	require.ErrorContains(t, err, "OPENPOOL_REDEMPTION_WALLET needs OPENPOOL_ORCHESTRATOR_ADDRESS")
+
+	// It needs an Ethereum node and no payout wallet.
+	t.Setenv("OPENPOOL_ETH_RPC_URL", "https://arb1.arbitrum.io/rpc")
+	t.Setenv("OPENPOOL_ORCHESTRATOR_ADDRESS", "0x526300000000000000000000000000000000b077")
+	cfg, err = FromEnv()
+	require.NoError(t, err)
+	require.True(t, cfg.ChainPotConfigured())
+	require.False(t, cfg.PayoutsConfigured())
+	require.Equal(t, "0xD8E8328501E9645d16Cf49539efC04f734606ee4", cfg.ControllerAddress, "the Livepeer protocol on Arbitrum One")
+
+	t.Setenv("OPENPOOL_ORCHESTRATOR_ADDRESS", "526300000000000000000000000000000000b077")
+	_, err = FromEnv()
+	require.ErrorContains(t, err, "OPENPOOL_ORCHESTRATOR_ADDRESS must be an Ethereum address")
+	t.Setenv("OPENPOOL_ORCHESTRATOR_ADDRESS", "0x526300000000000000000000000000000000b077")
+
+	// On any other chain the Controller has to be named.
+	t.Setenv("OPENPOOL_CHAIN_ID", "1337")
+	_, err = FromEnv()
+	require.ErrorContains(t, err, "OPENPOOL_CONTROLLER_ADDRESS is required")
+	t.Setenv("OPENPOOL_CONTROLLER_ADDRESS", "0x00000000000000000000000000000000000000c0")
+	cfg, err = FromEnv()
+	require.NoError(t, err)
+	require.Equal(t, "0x00000000000000000000000000000000000000c0", cfg.ControllerAddress)
+
+	// A payout keystore with no Ethereum node is still a mistake.
+	t.Setenv("OPENPOOL_REDEMPTION_WALLET", "")
+	t.Setenv("OPENPOOL_ETH_RPC_URL", "")
+	t.Setenv("OPENPOOL_PAYOUT_KEYSTORE", "/etc/openpool/payout.json")
+	_, err = FromEnv()
+	require.ErrorContains(t, err, "OPENPOOL_PAYOUT_KEYSTORE needs OPENPOOL_ETH_RPC_URL")
 }

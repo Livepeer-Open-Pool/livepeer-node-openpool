@@ -134,7 +134,7 @@ A runner on probation or suspended is simply not in the list. livepeer/node alre
 | | Before | After |
 | --- | --- | --- |
 | Fees per member | Summed from the orchestrator's debit events. | Summed from the edge's session events. |
-| The pot | The orchestrator's "ticket redeemed" events. | TicketBroker's `WinningTicketRedeemed` logs for the orchestrator's address, in transactions the region's redemption wallet sent. |
+| The pot | The orchestrator's "ticket redeemed" events. | What TicketBroker paid the orchestrator (its `WinningTicketTransfer` logs) in transactions the region's redemption wallet sent, read from finalized blocks. A window closes once the chain has been read past its last round. |
 | The split | `pot × (1 − commission) × member's fees ÷ all fees` | The same. |
 | Paying it out | The pool service, from the region's payout wallet. | The same. |
 

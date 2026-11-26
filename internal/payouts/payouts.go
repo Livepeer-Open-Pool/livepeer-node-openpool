@@ -54,7 +54,17 @@ type Config struct {
 	// ConfirmWait is how long one pass waits for a payment to confirm before
 	// leaving it for the next pass.
 	ConfirmWait time.Duration
-	Now         func() time.Time
+	// Chain is set when the pot is read from the chain: a window is then not
+	// closed until the chain has been read past the window's last round, so
+	// every redemption of the window is in its pot.
+	Chain ChainProgress
+	Now   func() time.Time
+}
+
+// ChainProgress says how far the chain has been read for redemptions: into
+// which round, and whether it has been read at all. *ledger.ChainReader is one.
+type ChainProgress interface {
+	ReadThrough(ctx context.Context) (round int64, ok bool, err error)
 }
 
 // Service runs the pool's payouts.
@@ -309,6 +319,18 @@ func (s *Service) closeWindows(ctx context.Context) error {
 		}
 		if time.Duration(now-closableSince)*time.Millisecond < s.cfg.SettleDelay {
 			return nil // let events still in flight arrive
+		}
+		if s.cfg.Chain != nil {
+			through, ok, err := s.cfg.Chain.ReadThrough(ctx)
+			if err != nil {
+				return err
+			}
+			if !ok || through <= last {
+				// The window's last blocks are not final on the chain yet, or
+				// the Ethereum node is not answering; the reader says which.
+				s.log.Debug("payout window waits for the chain to be read", "batch", id, "last_round", last, "read_into_round", through)
+				return nil
+			}
 		}
 		if err := s.closeWindow(ctx, id, first, last, settings); err != nil {
 			return err

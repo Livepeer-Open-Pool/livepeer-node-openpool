@@ -295,4 +295,17 @@ CREATE TABLE test_files (
 	created_at   INTEGER NOT NULL
 );
 `,
+	// 6: how far the chain has been read for the region's redemptions. One
+	// row: the first block not yet read, and the round as of the block
+	// before it. Redemptions read from the chain go in the redemptions table
+	// beside those the orchestrator's events report, under an event_id that
+	// begins "chain:".
+	`
+CREATE TABLE chain_scan (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	next_block INTEGER NOT NULL,
+	round      INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+`,
 }

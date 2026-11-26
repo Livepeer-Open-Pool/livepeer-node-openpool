@@ -54,3 +54,27 @@ func TestForeignKeysAreEnforced(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO machines (id, member_id, label, gpus, status, created_at) VALUES ('m', 'nobody', 'box', '[]', 'approved', 0)`)
 	require.Error(t, err)
 }
+
+// The swap to livepeer/node can be undone by starting the previous pool
+// service on the same file, so a service must open a database that a newer
+// one has added to.
+func TestADatabaseANewerServiceAddedToStillOpens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pool.db")
+	db, err := Open(path)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE added_later (id INTEGER PRIMARY KEY); INSERT INTO schema_version (version) VALUES (?)`, len(migrations)+1)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO settings (key, value) VALUES ('k', 'v')`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	db, err = Open(path)
+	require.NoError(t, err)
+	defer db.Close()
+	version, err := db.Version()
+	require.NoError(t, err)
+	require.Equal(t, len(migrations)+1, version)
+	var value string
+	require.NoError(t, db.QueryRow(`SELECT value FROM settings WHERE key = 'k'`).Scan(&value))
+	require.Equal(t, "v", value)
+}
