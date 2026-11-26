@@ -55,10 +55,22 @@ holds_key() {
 }
 zero=0x0000000000000000000000000000000000000000
 is_address() { [[ "$1" =~ ^0x[0-9a-fA-F]{40}$ ]]; }
+# The Ethereum node's address as this host can reach it. The services reach
+# it from inside Docker, where it may be another container on Traefik's
+# network, known by a name the host does not know: then its address there.
+rpc_url() {
+  local url="${ETH_RPC_URL:-}" host ip
+  host="$(echo "$url" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+  if [ -n "$host" ] && ! getent hosts "$host" >/dev/null 2>&1; then
+    ip="$(docker inspect -f "{{with index .NetworkSettings.Networks \"${TRAEFIK_NETWORK:-}\"}}{{.IPAddress}}{{end}}" "$host" 2>/dev/null)"
+    [ -n "$ip" ] && url="$(echo "$url" | sed -E "s#^([a-z]+://)[^/:]+#\\1$ip#")"
+  fi
+  echo "$url"
+}
 # One JSON-RPC call to the Ethereum node in .env; prints the "result", or nothing.
 rpc() {
   curl -sS --max-time 20 -H 'content-type: application/json' \
-    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "${ETH_RPC_URL:-}" 2>/dev/null \
+    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$(rpc_url)" 2>/dev/null \
     | tr -d '\n' | sed -n 's/.*"result":\("[^"]*"\|\[[^]]*\]\|{.*}\).*/\1/p'
 }
 labels_of() { docker inspect -f '{{range $k, $v := .Config.Labels}}{{println $k "=" $v}}{{end}}' "$1" | grep '^traefik\.' || true; }
@@ -162,6 +174,7 @@ elif [ -z "${ETH_RPC_URL:-}" ]; then
   :
 else
   chain="$(rpc eth_chainId '[]' | tr -d '"')"
+  [ "$(rpc_url)" = "$ETH_RPC_URL" ] || ok "its name is a container's on ${TRAEFIK_NETWORK}, where the node and the pool service will find it"
   if [ -z "$chain" ]; then
     bad "the Ethereum node does not answer: nothing can be paid, redeemed or read without it"
   else
