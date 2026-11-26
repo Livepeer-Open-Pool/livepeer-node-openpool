@@ -113,7 +113,7 @@ func run(log *slog.Logger) error {
 		RegionName: cfg.RegionName, AdminURL: cfg.AdminURL, SettleDelay: cfg.SettleDelay,
 	}, log)
 
-	prober, err := orchestrator.NewProber(cfg.OrchestratorURL, cfg.PoolSecret, cfg.OrchestratorInsecureTLS)
+	prober, err := orchestrator.NewProber(cfg.OrchestratorProbeURL, cfg.PoolSecret, cfg.OrchestratorInsecureTLS)
 	if err != nil {
 		return err
 	}

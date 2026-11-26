@@ -26,6 +26,10 @@ type Config struct {
 	OrchestratorURL    string
 	OrchestratorCLIURL string
 	PoolSecret         string
+	// OrchestratorProbeURL is where runners are tested. With the go-livepeer
+	// fork that is the orchestrator's public address, which is the default.
+	// With livepeer/node it is openpool-edge's listener for the pool service.
+	OrchestratorProbeURL string
 	// OrchestratorInsecureTLS skips certificate verification when testing
 	// runners through the orchestrator, for one that serves its default
 	// self-signed certificate.
@@ -137,6 +141,7 @@ func FromEnv() (*Config, error) {
 		AllowedOrigins:     list(get("ALLOWED_ORIGINS", "https://open-pool.com,https://app.open-pool.com,https://admin.open-pool.com", false)),
 	}
 	cfg.OrchestratorInsecureTLS = get("ORCHESTRATOR_INSECURE_TLS", "false", false) == "true"
+	cfg.OrchestratorProbeURL = get("ORCHESTRATOR_PROBE_URL", cfg.OrchestratorURL, false)
 	cfg.KafkaBrokers = list(get("KAFKA_BROKERS", "", false))
 	cfg.KafkaTopic = get("KAFKA_TOPIC", "", false)
 	cfg.KafkaGroup = get("KAFKA_GROUP", "openpool-"+cfg.RegionID, false)

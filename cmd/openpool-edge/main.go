@@ -41,6 +41,7 @@ func run(log *slog.Logger) error {
 		Admitter:          admitter,
 		PublicURL:         cfg.PublicURL,
 		OrchAddress:       cfg.OrchAddress,
+		PoolSecret:        cfg.PoolSecret,
 		HeartbeatInterval: cfg.HeartbeatInterval,
 		HeartbeatTTL:      cfg.HeartbeatTTL,
 		Logger:            log,

@@ -15,6 +15,7 @@ Configuration comes from `OPENPOOL_*` environment variables. Any of them can be 
 | `OPENPOOL_DB_PATH` | | `openpool.db` | The SQLite file |
 | `OPENPOOL_ORCHESTRATOR_URL` | yes | | The orchestrator's public service address, which runners connect to |
 | `OPENPOOL_ORCHESTRATOR_CLI_URL` | | `http://127.0.0.1:7935` | The orchestrator's CLI port |
+| `OPENPOOL_ORCHESTRATOR_PROBE_URL` | | the orchestrator's service address | Where runners are tested. With livepeer/node, `openpool-edge`'s listener for the pool service, the same address as `OPENPOOL_ORCHESTRATOR_CLI_URL` |
 | `OPENPOOL_ORCHESTRATOR_INSECURE_TLS` | | `false` | `true` skips certificate verification when testing runners through the orchestrator, for one that serves its default self-signed certificate |
 | `OPENPOOL_POOL_SECRET` | yes | | The orchestrator's `-liveRunnerPoolSecret` |
 | `OPENPOOL_RECONCILE_INTERVAL` | | `15s` | How often the service looks over the registered runners: which are due a test, which to drain, which run an old version |

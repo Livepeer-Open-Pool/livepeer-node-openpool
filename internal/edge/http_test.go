@@ -84,9 +84,21 @@ func newApp(t *testing.T) *httptest.Server {
 // member's machine does, and waits until its tunnel is connected.
 func startRunner(t *testing.T, e *edgeServers, target string) (*tunnelclient.Client, context.CancelFunc, <-chan struct{}) {
 	t.Helper()
+	return startRunnerMode(t, e, target, "single-shot")
+}
+
+// startRunnerAs is startRunner for an app of the given mode.
+func startRunnerAs(t *testing.T, e *edgeServers, target, mode string) *tunnelclient.Client {
+	t.Helper()
+	client, _, _ := startRunnerMode(t, e, target, mode)
+	return client
+}
+
+func startRunnerMode(t *testing.T, e *edgeServers, target, mode string) (*tunnelclient.Client, context.CancelFunc, <-chan struct{}) {
+	t.Helper()
 	client, err := tunnelclient.New(tunnelclient.Config{
 		Orchestrator: e.public.URL, Credential: "credential-1", Target: target, Health: "/health",
-		App: "echo", Mode: "single-shot", Version: "1.0.0", Capacity: 2, Logger: quiet(),
+		App: "echo", Mode: mode, Version: "1.0.0", Capacity: 2, Logger: quiet(),
 	})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

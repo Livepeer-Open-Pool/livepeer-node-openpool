@@ -94,21 +94,8 @@ func (r *Registry) serveTunnel(w http.ResponseWriter, req *http.Request) {
 // It belongs on a listener only the node can reach: whoever can call it
 // reaches members' apps without paying.
 func (r *Registry) RunnerHandler() http.Handler {
-	transport := &http.Transport{
-		// The address is the runner's id, which the rewrite below put in the
-		// URL's host; no name is resolved and no network is dialed.
-		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			runnerID, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				runnerID = addr
-			}
-			return r.dial(ctx, runnerID)
-		},
-		// One exchange per stream; there is nothing to pool.
-		DisableKeepAlives: true,
-	}
 	proxy := &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: r.tunnelTransport(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			runnerID := pr.In.PathValue("runner_id")
 			pr.Out.URL = &url.URL{
@@ -129,18 +116,7 @@ func (r *Registry) RunnerHandler() http.Handler {
 				pr.Out.Header.Del(name)
 			}
 		},
-		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-			var refusal *Error
-			if errors.As(err, &refusal) {
-				http.Error(w, refusal.Message, refusal.Status)
-				return
-			}
-			if errors.Is(err, context.Canceled) {
-				return // the caller went away
-			}
-			r.log.Warn("request to runner failed", "runner_id", req.PathValue("runner_id"), "err", err)
-			http.Error(w, "runner unavailable", http.StatusBadGateway)
-		},
+		ErrorHandler: r.proxyError,
 	}
 	serve := func(w http.ResponseWriter, req *http.Request) {
 		if !r.known(req.PathValue("runner_id")) {
@@ -153,6 +129,41 @@ func (r *Registry) RunnerHandler() http.Handler {
 	mux.HandleFunc("/r/{runner_id}", serve)
 	mux.HandleFunc("/r/{runner_id}/{path...}", serve)
 	return mux
+}
+
+// tunnelTransport sends a request down the tunnel of the runner its URL
+// names as its host. No name is resolved and no network is dialed.
+func (r *Registry) tunnelTransport() http.RoundTripper {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			runnerID, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				runnerID = addr
+			}
+			return r.dial(ctx, runnerID)
+		},
+		// One exchange per stream; there is nothing to pool.
+		DisableKeepAlives: true,
+	}
+}
+
+func (r *Registry) proxyError(w http.ResponseWriter, req *http.Request, err error) {
+	var refusal *Error
+	if errors.As(err, &refusal) {
+		http.Error(w, refusal.Message, refusal.Status)
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return // the caller went away
+	}
+	r.log.Warn("request to runner failed", "runner_id", req.PathValue("runner_id"), "err", err)
+	http.Error(w, "runner unavailable", http.StatusBadGateway)
+}
+
+type probeKey struct{}
+
+func withProbe(ctx context.Context, session *probeSession) context.Context {
+	return context.WithValue(ctx, probeKey{}, session)
 }
 
 // answer writes a refusal: its text as the body, with its status.

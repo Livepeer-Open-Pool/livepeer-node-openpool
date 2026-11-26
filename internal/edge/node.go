@@ -98,6 +98,7 @@ type nodeHeartbeat struct {
 
 type nodeAnswer struct {
 	RunnerID          string  `json:"runner_id"`
+	Orchestrator      string  `json:"orchestrator"`
 	HeartbeatInterval string  `json:"heartbeat_interval"`
 	HeartbeatSecret   string  `json:"heartbeat_secret"`
 	Seq               *uint64 `json:"seq"`
@@ -261,6 +262,7 @@ func (n *Registrar) Beat(ctx context.Context) (again bool) {
 		sessions[app.ID] = app.SessionIDs
 	}
 	n.registry.setNodeSessions(sessions)
+	n.registry.setNodePublicURL(answer.Orchestrator)
 	return registering
 }
 

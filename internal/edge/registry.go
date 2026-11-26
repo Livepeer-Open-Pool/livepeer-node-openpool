@@ -154,7 +154,10 @@ type Options struct {
 	PublicURL string
 	// OrchAddress is the orchestrator's on-chain address, which the pool
 	// service is told with each registration.
-	OrchAddress       string
+	OrchAddress string
+	// PoolSecret is the secret the pool service presents when it tests a
+	// runner. Without it no probe is accepted.
+	PoolSecret        string
 	HeartbeatInterval time.Duration
 	HeartbeatTTL      time.Duration
 	Logger            *slog.Logger
@@ -167,6 +170,7 @@ type Registry struct {
 	admitter    Admitter
 	publicURL   string
 	orchAddress string
+	poolSecret  string
 	interval    time.Duration
 	ttl         time.Duration
 	log         *slog.Logger
@@ -174,6 +178,8 @@ type Registry struct {
 	mu          sync.Mutex
 	runners     map[string]*runner
 	prices      map[string]Price
+	// nodeURL is the node's address as it gives it to runners.
+	nodeURL string
 	// changed is signalled when what the node should be told may have
 	// changed: a runner came or went, changed state or status, or gained or
 	// lost its tunnel.
@@ -208,6 +214,8 @@ type runner struct {
 	// last answer listed them. The node's account is the one that counts: what
 	// a runner says about its own sessions is not kept.
 	nodeSessions []string
+	// probes are the unpaid sessions the pool service has open on this runner.
+	probes map[string]*probeSession
 
 	price         Price
 	remoteAddr    string
@@ -240,6 +248,7 @@ func NewRegistry(opts Options) (*Registry, error) {
 		admitter:    opts.Admitter,
 		publicURL:   strings.TrimRight(strings.TrimSpace(opts.PublicURL), "/"),
 		orchAddress: strings.TrimSpace(opts.OrchAddress),
+		poolSecret:  opts.PoolSecret,
 		interval:    opts.HeartbeatInterval,
 		ttl:         opts.HeartbeatTTL,
 		log:         opts.Logger,
@@ -454,6 +463,7 @@ func (r *Registry) Expire() int {
 			removed++
 		}
 	}
+	r.expireProbesLocked(now)
 	r.mu.Unlock()
 	for _, t := range tunnels {
 		t.closeWithReason("removed")
@@ -558,6 +568,10 @@ func (r *Registry) Runners() []RunnerInfo {
 	out := make([]RunnerInfo, 0, len(r.runners))
 	for _, run := range r.runners {
 		sessions := append([]string{}, run.nodeSessions...)
+		for id := range run.probes {
+			sessions = append(sessions, id)
+		}
+		sort.Strings(sessions)
 		out = append(out, RunnerInfo{
 			RunnerID:           run.id,
 			MemberID:           run.memberID,
@@ -570,7 +584,7 @@ func (r *Registry) Runners() []RunnerInfo {
 			Version:            run.version,
 			Capacity:           run.capacity,
 			CapacityRegistered: run.registeredCapacity,
-			CapacityUsed:       len(run.nodeSessions),
+			CapacityUsed:       len(sessions),
 			PriceInfo:          run.price,
 			Tunnel:             true,
 			TunnelConnected:    run.tunnel != nil,

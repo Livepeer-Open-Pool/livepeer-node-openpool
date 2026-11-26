@@ -33,6 +33,8 @@ type RoundSource func(ctx context.Context) (int64, error)
 //	POST /liveRunner/prices     JSON: {"apps": {"<app>": {"price", "currency", "unit"}}}
 //	GET  /currentRound          the round, as a number
 //
+// and the probe routes, which are in probe.go.
+//
 // round may be nil, for a region with no chain: /currentRound then answers
 // 503.
 func (r *Registry) AdminHandler(round RoundSource) http.Handler {
@@ -102,6 +104,7 @@ func (r *Registry) AdminHandler(round RoundSource) http.Handler {
 		}
 		_, _ = io.WriteString(w, strconv.FormatInt(current, 10))
 	})
+	r.registerProbeRoutes(mux)
 	return mux
 }
 

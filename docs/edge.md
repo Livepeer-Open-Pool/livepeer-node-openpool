@@ -13,10 +13,10 @@
 | Registering active runners with livepeer/node, and withdrawing the others | built, and tested beside the real node |
 | The price table, and "app not offered" | built |
 | The administrative endpoints the pool service calls: runners, state, evict, prices, round | built, and tested with the pool service's own client |
-| Probes | not yet |
+| Probes: the pool service's unpaid tests of one runner | built, and tested with the pool service's own prober |
 | Sessions measured and events written to Kafka | not yet |
 
-Without probes the pool service cannot test a runner, so one that joins stays on probation until the operator sets its state by hand; and without events nothing a runner earns is recorded. It is not deployable yet. The tests in `internal/edge` drive it with the real tunnel client and the pool service's own client, and `make node-check` runs it beside the livepeer/node release that `NODE_VERSION` names.
+Without events nothing a runner earns is recorded, so it is not deployable yet. The tests in `internal/edge` drive it with the real tunnel client and the pool service's own client, and `make node-check` runs it beside the livepeer/node release that `NODE_VERSION` names.
 
 ## How the node sees it
 
@@ -60,13 +60,32 @@ RunnerGrants = ["<the edge's address or network>"]
 | --- | --- | --- |
 | `OPENPOOL_EDGE_LISTEN` | `POST /runners/heartbeat`, `POST /runners/{runner_id}/unregister`, `GET /runners/{runner_id}/tunnel` | Members' machines, through the reverse proxy |
 | `OPENPOOL_EDGE_RUNNER_LISTEN` | `/r/{runner_id}/…`, sent down that runner's tunnel as `/…` | The node, and nothing else |
-| `OPENPOOL_EDGE_ADMIN_LISTEN` | `GET /liveRunner/runners`, `POST /liveRunner/setState`, `POST /liveRunner/evict`, `POST /liveRunner/prices`, `GET /currentRound` | The pool service, and nothing else |
+| `OPENPOOL_EDGE_ADMIN_LISTEN` | `GET /liveRunner/runners`, `POST /liveRunner/setState`, `POST /liveRunner/evict`, `POST /liveRunner/prices`, `GET /currentRound`, and the probes under `/apps/{runner_id}/…` | The pool service, and nothing else |
 
 Neither of the last two may be reachable from outside. Whoever can call the second reaches members' apps without paying. Whoever can call the third can make any runner active, evict any member and set any price: its endpoints carry no authentication, as the fork's CLI port did not, and are what the pool service's `OPENPOOL_ORCHESTRATOR_CLI_URL` now points at.
 
 The round comes from the node's own metrics (`livepeer_chain_snapshot_round`), so the edge needs no chain connection of its own. A region with no chain has no round, and `/currentRound` says so with `503`.
 
 The price table is replaced whole, or not at all: one price the node would refuse (a price per 720p, for instance) is answered `400` and the table stays as it was. A request sent to a runner never carries `Livepeer-Payment`, `Livepeer-Segment` or `Livepeer-Probe-Secret`: the first two would let a runner tell a test from paid work by their absence, and the third is the secret the pool service tests with.
+
+## Probes
+
+A probe is how the pool service tests a runner: a request, or a session, on one named runner in any state, that nobody pays for. The pool service's `OPENPOOL_ORCHESTRATOR_PROBE_URL` points at the edge's third listener.
+
+| Route | Does |
+| --- | --- |
+| `* /apps/{runner_id}/app/…` with `Livepeer-Probe-Secret` | one request, sent down the runner's tunnel |
+| `POST /apps/{runner_id}/session` with `Livepeer-Probe-Secret` | opens a session and returns its `session_id` |
+| `* /apps/{runner_id}/session/{session_id}/app/…` | a request inside that session; the session's id is what admits it |
+| `POST /apps/{runner_id}/session/{session_id}/stop` | ends it |
+
+With the fork a probe went through the orchestrator. livepeer/node has no unpaid path to a runner it does not advertise, so the edge sends a probe down the tunnel itself, dressed as the node dresses a customer's request: `Livepeer-Runner-Route`, `Livepeer-Session-Id`, `Livepeer-Session-Token` and `Livepeer-Session-Control` in the shapes the node uses, and none of the headers a runner must not see.
+
+- A probe takes one of the runner's slots while it lasts. A runner with none free answers `503 no capacity`.
+- A session nobody stops is released after ten minutes, so a pool service that dies in the middle of a test holds no capacity.
+- Without the pool secret, or with a wrong one, the answer is `401`.
+
+**What a runner could still notice.** The runner must not be able to tell a test from work, or it could behave only when tested. An app that is a plain HTTP server cannot. Two things differ, and an app would have to go looking for them: a call back to the address in `Livepeer-Session-Control` fails, because the node does not know a probe's session; and `X-Forwarded-For` is the pool service's address inside the region and not the reverse proxy's.
 
 ## Settings
 
