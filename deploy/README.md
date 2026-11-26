@@ -1,5 +1,7 @@
 # Deploying Open Pool
 
+> **This describes the deployment with the go-livepeer fork's orchestrator,** which is what runs today. The orchestrator's image is built in the fork, not here: `./build-images.sh` builds the other six. The files for livepeer/node replace these in step 4 of [the plan](../MIGRATION-PLAN.md).
+
 Two compose files, deployed separately, both behind a Traefik you already run:
 
 | Directory | What it runs | How many |
@@ -12,7 +14,7 @@ Neither builds anything: they run images from your registry, by the tags in thei
 ## 1. Build and publish the images
 
 ```bash
-pool/build-images.sh        # builds and tags all seven; pushes nothing
+./build-images.sh        # builds and tags six; pushes nothing. The orchestrator's is built in the fork
 ```
 
 It ends by listing the tags and the `docker push` commands. The seven images:

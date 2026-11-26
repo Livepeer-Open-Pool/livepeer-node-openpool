@@ -1,5 +1,5 @@
 # The member agent: openpool-agent with the Docker CLI and its compose plugin.
-# Build from the pool directory:
+# Build from the repository root:
 #
 #   docker build -f docker/Dockerfile.agent --build-arg VERSION=0.1.0 -t tztcloud/openpool-agent:0.1.0 .
 #

@@ -1,4 +1,4 @@
-# The pool service. Build from the pool directory:
+# The pool service. Build from the repository root:
 #
 #   docker build -f docker/Dockerfile -t tztcloud/openpool:0.1.0 .
 #

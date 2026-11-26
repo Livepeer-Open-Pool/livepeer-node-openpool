@@ -1,5 +1,5 @@
 # One of the three sites as an image: its built files behind a small web
-# server. Build from pool/web, naming the site:
+# server. Build from web/, naming the site:
 #
 #   docker build -f docker/Dockerfile --build-arg SITE=member -t tztcloud/openpool-web-member:0.1.0 .
 #
