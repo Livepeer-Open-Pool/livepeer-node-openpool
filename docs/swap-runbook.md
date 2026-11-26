@@ -16,7 +16,8 @@ The swap of `eu-central` was run on 2026-11-26 at 21:58 UTC by the steps below. 
 - **Step 3 gave `0`.**
 - **The orchestrator's name had no certificate for a few seconds.** The old orchestrator took its connections as TCP and served its own, so Traefik had never asked for one. It was issued within seconds of the new router appearing; a `curl` in that gap fails on a self-signed certificate.
 - **The old tunnels reconnected to the edge on their own**, five seconds after it started, and passed their tests. Twenty-four seconds later the machine's agent had replaced them with the new tunnel, which checks the certificate, and those passed too.
-- **Steps 7 and 8 are open**: no paid request has gone through yet, and gateways have not been told.
+- **Step 7, an hour later.** A signer of `livepeer/node` on another machine, with a gateway wallet holding a deposit and a reserve, found the speech app through the orchestrator's discovery; Livepeer's gateway SDK paid for one request and got 62 KB of audio back. The session was in the books within seconds: paid, completed, 389 ms, a fee of 1,281,537,974 wei credited to the member whose machine served it. The app's test in the admin site says which path and body an app takes; `gateway_client.py` posts to the app's root, which suits an app that answers there.
+- **Step 8 is open**: gateways have not been told.
 
 The backups of step 1 are in `/opt/openpool/before-swap` on the host, with the new wallet's key and password beside them, and in one archive off the host.
 
