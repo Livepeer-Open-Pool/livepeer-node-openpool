@@ -14,7 +14,7 @@ Each of these is a bead; `bd show <id>` has the detail.
 | --- | --- | --- |
 | 1 | The ticket's face value and winning probability are chosen | `openpool-6hk.13` |
 | 2 | The Arbitrum RPC is one that stays up. Today's drops several times a day; livepeer/node stops taking payments while it is away, and the pool service closes no window | `openpool-6tv` |
-| 3 | It is known who starts the protocol's rounds, since the node does not | `openpool-6hk.22` |
+| 3 | It is known who starts the protocol's rounds, since the node does not. Looked at 2026-11-26: seven accounts started the last thirty, each within about 24 seconds. [What that means](architecture.md#what-is-given-up) | done, `openpool-6hk.22` |
 | 4 | The images are built from one commit and pushed: `./build-images.sh`, then the tunnel's digest | `openpool-6hk.14` |
 | 5 | The region's redemption wallet exists, holds ETH for gas, and its key and password are backed up somewhere that is not this host | `openpool-6hk.14` |
 | 6 | Gateways have [the notice](gateway-notice.md) and the time | `openpool-6hk.14` |
