@@ -15,6 +15,7 @@
 #
 #   ./e2e.sh region              run it
 #   ./e2e.sh region keep-logs    and keep the logs in .e2e/
+#   ./e2e.sh region-chain        the same files on-chain, on the devnet, through to a payout
 #
 # And a third, for as long as the go-livepeer fork runs in production: the
 # swap of docs/swap-runbook.md rehearsed on this machine, from production's
@@ -36,6 +37,9 @@ run='TestOpenPool$'
 if [ "${1:-}" = "region" ]; then
   run='TestRegionFiles$'
   shift
+elif [ "${1:-}" = "region-chain" ]; then
+  run='TestRegionOnChain$'
+  shift
 elif [ "${1:-}" = "swap" ]; then
   run='TestSwapRehearsal$'
   shift
@@ -46,4 +50,4 @@ if [ "${1:-}" = "keep-logs" ]; then
   echo "logs: $OPENPOOL_E2E_DIR"
 fi
 
-OPENPOOL_E2E=1 OPENPOOL_E2E_REGION=1 OPENPOOL_E2E_SWAP=1 exec go test ./test/e2e -run "$run" -count=1 -v -timeout 30m
+OPENPOOL_E2E=1 OPENPOOL_E2E_REGION=1 OPENPOOL_E2E_REGION_CHAIN=1 OPENPOOL_E2E_SWAP=1 exec go test ./test/e2e -run "$run" -count=1 -v -timeout 30m

@@ -1,6 +1,6 @@
 # Deploying Open Pool
 
-> **These files run the pool on livepeer/node.** They have been started and used on one machine (`./e2e.sh region`), and the node in them has been started on Arbitrum One with a wallet holding nothing. They have not run in production: what runs there today is the go-livepeer fork's orchestrator, deployed from the fork. Moving a running region from the one to the other is in [the plan](../MIGRATION-PLAN.md#the-swap).
+> **These files run the pool on livepeer/node.** They have been started and used on one machine, with no chain (`./e2e.sh region`) and on-chain on a devnet through to a member's payout (`./e2e.sh region-chain`), and the node in them has been started on Arbitrum One with a wallet holding nothing. They have not run in production: what runs there today is the go-livepeer fork's orchestrator, deployed from the fork. Moving a running region from the one to the other is in [the plan](../MIGRATION-PLAN.md#the-swap).
 
 Two compose files, deployed separately, both behind a Traefik you already run:
 

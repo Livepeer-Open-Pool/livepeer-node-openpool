@@ -100,7 +100,9 @@ var setContractInfo = ethcommon.HexToHash("0xf9a6cf519167d81bc5cb3d26c60c0c9a197
 
 func (h *harness) dialChain(endpoint string) *chainClient {
 	h.t.Helper()
-	client, err := rpc.Dial(endpoint)
+	// With a transport of its own: a run that sends its other calls to a
+	// reverse proxy does so by changing the default one.
+	client, err := rpc.DialOptions(context.Background(), endpoint, rpc.WithHTTPClient(&http.Client{Transport: &http.Transport{}}))
 	require.NoError(h.t, err)
 	// The node takes a moment to answer after its container starts.
 	var accounts []ethcommon.Address

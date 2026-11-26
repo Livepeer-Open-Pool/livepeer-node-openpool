@@ -148,6 +148,8 @@ Step 4 as built (`deploy/`). The node is told everything by flags in the compose
 
 - `./e2e.sh region` starts them behind a real Traefik with no chain and puts a member's machine and a customer through them. It found that the node wants its `unsafe@` prefix for the inner address too, and a mistake of mine in the off-chain variant.
 - The node from these files was started on Arbitrum One with a wallet holding nothing and some active orchestrator's address: it came up ready, with the key file owned and closed as the node requires.
+- `./e2e.sh region-chain` starts the compose file as it is, on-chain on the devnet, with the signer in a container too, and a customer's paid request ends as a payment to a member. Only `.env` and three of the node's settings that have defaults on Arbitrum One alone say which chain it is.
+- `./e2e.sh swap` rehearses the swap from production's own images and files, and back.
 
 `preflight.sh` now also asks the Ethereum node what the region will ask it, checks who owns the node's key and that the bootstrap secret has no newline, and refuses another container holding the redemption wallet's key. It has been run on my machine against Arbitrum One. **It has not been run on `gpu-eu-central`:** that needs the files copied there, which is yours to allow, and it cannot pass until the redemption wallet exists and the ticket's size is chosen (`openpool-6hk.14`, `.13`).
 
