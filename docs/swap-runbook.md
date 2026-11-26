@@ -118,6 +118,6 @@ If the database itself is in doubt, stop the pool service and put `before-swap.d
 Once a payout window has closed with the new arrangement and been paid (`openpool-6hk.16`):
 
 - `sudo docker volume rm openpool-eu-central_orchestrator`, after the count in step 3 has been `0` for a day.
-- Remove `orch_secret`, `orch_eth_password` and `orch_keystore/` from `secrets/`. This also ends `openpool-7pr`: the key that was readable by every user of the host is gone from it.
+- Remove `orch_secret`, `orch_eth_password` and `orch_keystore/` from the old region's `secrets/`. That key is also the transcoding orchestrators' on this host, so removing this copy retires nothing but the copy.
 - Remove `/opt/openpool/eu-central` and `eu-central.before-swap` once their copies are safe elsewhere. `eu-central-node` keeps its name: Compose mounts the secrets from where the directory is, so renaming it restarts every service.
 - Archive the fork.
