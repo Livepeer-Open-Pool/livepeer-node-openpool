@@ -72,7 +72,7 @@ livepeer -orchestrator -useLiveRunners \
   …
 ```
 
-It needs no `-liveRunnerPrices` file: the pool service sends the orchestrator the prices of the apps in its catalog, when the catalog changes and once a minute.
+It needs no `-liveRunnerPrices` file: the pool service sends the orchestrator the prices of the apps in its catalog, when the catalog changes and every ten seconds, so an orchestrator that restarted has them back at once.
 
 ## The member agent
 

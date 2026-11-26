@@ -88,7 +88,6 @@ func (r *Registry) AdminHandler(round RoundSource) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		r.log.Info("prices set", "apps", len(table.Apps))
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /currentRound", func(w http.ResponseWriter, req *http.Request) {

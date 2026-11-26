@@ -32,8 +32,9 @@ import (
 
 // pricePushInterval is how often the catalog's prices are sent to the
 // orchestrator regardless of changes. An orchestrator that restarted has
-// lost its price table and gets it back within this long.
-const pricePushInterval = time.Minute
+// lost its price table and gets it back within this long; until it has,
+// it turns every member's runner away as running an app it does not offer.
+const pricePushInterval = 10 * time.Second
 
 // chainPassTimeout bounds one reading of the chain for redemptions, so an
 // Ethereum node that hangs does not hold up payments.

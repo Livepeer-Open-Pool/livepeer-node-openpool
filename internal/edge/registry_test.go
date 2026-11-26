@@ -417,6 +417,26 @@ func TestThePriceTable(t *testing.T) {
 		require.Equal(t, Price{Price: "0.75", Currency: "usd", Unit: "fixed"}, r.Runners()[0].PriceInfo)
 	})
 
+	t.Run("the same table again is nothing new for the node", func(t *testing.T) {
+		changed := func() bool {
+			select {
+			case <-r.Changed():
+				return true
+			default:
+				return false
+			}
+		}
+		changed() // whatever came before
+		// The pool service sends its table every few seconds.
+		require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.75", Currency: "usd", Unit: "fixed"}}))
+		require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.75", Unit: "FIXED"}}))
+		require.False(t, changed(), "an unchanged table must not send the node a heartbeat")
+		require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.80", Unit: "fixed"}}))
+		require.True(t, changed())
+		require.NoError(t, r.SetPrices(map[string]Price{"echo": {Price: "0.75", Unit: "fixed"}}))
+		require.True(t, changed())
+	})
+
 	t.Run("an app that leaves the table keeps its runners and takes no new ones", func(t *testing.T) {
 		require.NoError(t, r.SetPrices(map[string]Price{"other": {Price: "1"}}))
 		require.Equal(t, Price{Price: "0.75", Currency: "usd", Unit: "fixed"}, r.Runners()[0].PriceInfo)

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -537,6 +538,11 @@ func (r *Registry) SetPrices(prices map[string]Price) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The pool service sends the table every few seconds, so that an edge
+	// that restarted has it back at once. The same table again is nothing new.
+	if r.prices != nil && maps.Equal(r.prices, table) {
+		return nil
+	}
 	r.prices = table
 	// A registered runner of an app still in the table takes the new price
 	// at once. One whose app left the table keeps the price it has.
@@ -545,6 +551,7 @@ func (r *Registry) SetPrices(prices map[string]Price) error {
 			run.price = price
 		}
 	}
+	r.log.Info("prices set", "apps", len(table))
 	r.notifyLocked()
 	return nil
 }
