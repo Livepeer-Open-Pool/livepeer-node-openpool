@@ -1,110 +1,140 @@
-# Open Pool service
+# Open Pool
 
-The pool service for one region of Open Pool. It runs beside one go-livepeer orchestrator node and decides who may join, what each member's machine runs and whether it works, records what it earned, and pays it out. The design and the build order are in [DESIGN.md](DESIGN.md); the orchestrator's side is in [`doc/live-runner-pool.md`](../doc/live-runner-pool.md).
+[![CI](https://github.com/Livepeer-Open-Pool/livepeer-node-openpool/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Livepeer-Open-Pool/livepeer-node-openpool/actions/workflows/ci.yml)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
+[![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](web/README.md)
+[![livepeer/node: target v1.0.10](https://img.shields.io/badge/livepeer%2Fnode-target%20v1.0.10-00EB88)](https://github.com/livepeer/node/releases/tag/v1.0.10)
+[![Status: moving to livepeer/node](https://img.shields.io/badge/status-moving%20to%20livepeer%2Fnode-orange)](MIGRATION-PLAN.md)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-It is its own Go module and shares no code with go-livepeer.
+**A public GPU pool for the [Livepeer](https://livepeer.org) network.** People with GPUs serve AI apps through a Livepeer orchestrator they do not own, and are paid on-chain for what their machines earned.
 
-The three web sites (public, member, admin) are in [`web/`](web/README.md), a TypeScript workspace of their own. They are plain files that call this service from the browser.
+An orchestrator's operator decides who may join, which app each machine runs and what it costs. Open Pool does the rest: it takes applications, starts the apps on members' machines, tests each one before it gets real work and keeps testing it, records what each earned, and every seven rounds pays each member their share of what the orchestrator redeemed.
+
+> [!IMPORTANT]
+> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is designed and not yet built.
+>
+> - [docs/architecture.md](docs/architecture.md) sets the arrangement before and after side by side.
+> - [MIGRATION-PLAN.md](MIGRATION-PLAN.md) has the decisions and the build order.
+> - Until the plan's step 4, [DESIGN.md](DESIGN.md) and [`deploy/`](deploy/README.md) describe the arrangement with the fork.
+
+## How it works
+
+```mermaid
+flowchart LR
+  gateway["Gateway and its signer"] -->|"discover, pay, request"| orch
+  subgraph region["One region"]
+    orch["Livepeer orchestrator<br/>today: go-livepeer fork, pool mode<br/>next: livepeer/node + openpool-edge"]
+    pool["Pool service<br/>members, tests, earnings, payouts"]
+    orch -->|"may this runner join? · what happened"| pool
+    pool -->|"states, prices, tests"| orch
+  end
+  subgraph machine["A member's machine"]
+    agent["Agent"] -->|"starts and keeps running"| app["App container"]
+    tunnel["Runner tunnel"] --> app
+  end
+  tunnel ---|"connection opened by the machine"| orch
+  agent -->|"what should I run? · what is running"| pool
+  sites["open-pool.com · app · admin"] -->|"browser calls the region's API"| pool
+  pool -->|"pays members"| chain[("Arbitrum One")]
+  orch -->|"redeems tickets"| chain
+```
+
+1. **A member applies** on the member site, signing in with the wallet they will be paid at. The operator approves them and assigns each of their machines an app.
+2. **The member runs one command.** It starts the agent, which fetches a compose file the pool signed, checks it against its own allowlist, and starts the app with a tunnel beside it. The machine opens no ports.
+3. **The runner is admitted on probation.** The pool tests it with a real request. A pass makes it active and visible to customers; repeated failures suspend it.
+4. **Customers pay the orchestrator** with Livepeer tickets, by the hour or per request, at the price the operator set.
+5. **Every seven rounds the window closes.** Each member is paid `pot × (1 − commission) × their fees ÷ all fees`, where the pot is what the orchestrator redeemed in that window.
+
+The reasoning behind each of these is in [DESIGN.md](DESIGN.md).
+
+## What is here
+
+| Path | What it is |
+| --- | --- |
+| [`cmd/openpool`](cmd/openpool) | The pool service: one per region, beside one orchestrator. Members, machines, assignments, admission, tests, the ledger, payouts, the API the sites call. SQLite. |
+| [`cmd/openpool-agent`](cmd/openpool-agent) | The member agent: keeps a machine running what the pool assigned it, from a signed compose file. |
+| [`cmd/livepeer_runner_tunnel`](cmd/livepeer_runner_tunnel) | The tunnel that runs beside each app and carries requests to it. [How it connects](docs/tunnel.md). |
+| [`internal/`](internal) | The packages behind those three. `core` holds the pool's rules; `ledger` and `payouts` the money; `compose` what a machine is told to run. |
+| [`web/`](web/README.md) | The three sites, a TypeScript workspace: public, member and admin. Plain files that call each region's pool service from the browser. |
+| [`deploy/`](deploy/README.md) | Compose files for a region and for the sites, behind a Traefik you already run. |
+| [`docs/`](docs) | The architecture before and after, the contract between the pool service and the orchestrator, the tunnel, the service's settings. |
 
 ## Build and test
 
-```bash
-cd pool
-go build -o openpool ./cmd/openpool
-CGO_ENABLED=0 go build -o openpool-agent ./cmd/openpool-agent
-go test ./...
+You need:
+
+| Tool | Version | For |
+| --- | --- | --- |
+| Go | 1.27 or later, with a C compiler | Everything in Go; the pool service uses SQLite through cgo |
+| Node.js and pnpm | Node 24 or later, pnpm 10.33.2 | The sites |
+| Chromium | The one Playwright installs | The sites' component tests |
+| Docker, with Compose | | Building images; the tests that drive a real Docker daemon |
+
+```sh
+make build        # openpool, openpool-agent and livepeer_runner_tunnel, into ./bin
+make go-check     # formatting, build, vet and tests
 ```
 
-Two tests drive a real Docker daemon and run only when asked to. The second runs the agent's real image, so it needs the two images below, the tunnel image pushed to a registry so that it has a digest:
+For the sites, once:
 
-```bash
-OPENPOOL_DOCKER_TEST=1 go test ./internal/agent -run RealDocker
-OPENPOOL_DOCKER_TEST=1 OPENPOOL_TEST_AGENT_IMAGE=<agent image> OPENPOOL_TEST_TUNNEL_IMAGE=<tunnel image>@sha256:<digest> \
-  go test ./internal/api -run AgentImageOnRealDocker
+```sh
+make web-deps
+pnpm -C web/packages/ui exec playwright install --only-shell chromium
 ```
 
-`server/ai_http_openpool_test.go` in go-livepeer runs this service as a process beside a real orchestrator and takes a member from application to serving work. Run it from the repository root with `go test ./server/ -run OpenPoolServiceAndOrchestratorAgree`.
+On a Linux machine that has never run a browser, add `--with-deps` to the second command. Then:
 
-### The whole pool on one machine
-
-```bash
-pool/e2e.sh              # about three minutes
-pool/e2e.sh keep-logs    # the same, keeping every process's log in pool/.e2e/
+```sh
+make web-check    # lint, typecheck and unit tests
+make check        # everything CI runs: go-check and web-check
 ```
 
-This runs everything for real and takes one member from signing up to being paid: a Livepeer devnet, an on-chain orchestrator in pool mode, Kafka, this service with a funded payout wallet, the member agent's image starting an app and its tunnel, and a customer paying with tickets. It builds the agent and tunnel images itself. It needs Go, Docker with the compose plugin, and network access to pull the devnet, Kafka, registry and echo images. `test/e2e/openpool_test.go` says what each step shows.
+Three kinds of test are not in `make check`:
 
-## Run
+- **Against a real Docker daemon.** `OPENPOOL_DOCKER_TEST=1 go test ./internal/agent -run RealDocker`, and the agent's real image with `OPENPOOL_TEST_AGENT_IMAGE` and `OPENPOOL_TEST_TUNNEL_IMAGE` set for `go test ./internal/api -run AgentImageOnRealDocker`.
+- **The sites in a browser against two real pool services.** `pnpm -C web e2e`; see [web/README.md](web/README.md).
+- **A whole pool, from signing up to being paid.** `./e2e.sh` is not runnable here yet: the run it started builds the fork's orchestrator. Rebuilding it on livepeer/node is step 2 of [the plan](MIGRATION-PLAN.md#build-order).
 
-Configuration comes from `OPENPOOL_*` environment variables. Any of them can be given as `<NAME>_FILE`, naming a file that holds the value.
+## Run and deploy
 
-| Variable | Required | Default | Meaning |
-| --- | --- | --- | --- |
-| `OPENPOOL_REGION_ID` | yes | | Short id of this region, e.g. `us-east`: lowercase letters, digits and dashes |
-| `OPENPOOL_REGION_NAME` | | the id | Name shown to people, e.g. `US East` |
-| `OPENPOOL_LISTEN` | | `127.0.0.1:8090` | Address the API listens on |
-| `OPENPOOL_PUBLIC_URL` | yes | | This API's address as the sites and agents reach it |
-| `OPENPOOL_DB_PATH` | | `openpool.db` | The SQLite file |
-| `OPENPOOL_ORCHESTRATOR_URL` | yes | | The orchestrator's public service address, which runners connect to |
-| `OPENPOOL_ORCHESTRATOR_CLI_URL` | | `http://127.0.0.1:7935` | The orchestrator's CLI port |
-| `OPENPOOL_ORCHESTRATOR_INSECURE_TLS` | | `false` | `true` skips certificate verification when testing runners through the orchestrator, for one that serves its default self-signed certificate |
-| `OPENPOOL_POOL_SECRET` | yes | | The orchestrator's `-liveRunnerPoolSecret` |
-| `OPENPOOL_RECONCILE_INTERVAL` | | `15s` | How often the service looks over the registered runners: which are due a test, which to drain, which run an old version |
-| `OPENPOOL_SESSION_SECRET` | yes | | Signs session tokens; at least 32 characters, the same in every region |
-| `OPENPOOL_SESSION_TTL` | | `12h` | How long a sign-in lasts |
-| `OPENPOOL_SIGN_IN_DOMAINS` | | `app.open-pool.com` | Domains a wallet sign-in message may be for, comma-separated |
-| `OPENPOOL_CHAIN_ID` | | `42161` | Chain id in wallet sign-in messages (Arbitrum One) |
-| `OPENPOOL_ADMIN_EMAIL` | yes | | The operator's email, where sign-in codes and notices go |
-| `OPENPOOL_ADMIN_URL` | | `https://admin.open-pool.com` | The admin site, for links in emails |
-| `OPENPOOL_RESEND_API_KEY` | | | Resend API key |
-| `OPENPOOL_RESEND_BASE_URL` | | Resend's own | Base URL of a Resend-compatible API |
-| `OPENPOOL_MAIL_FROM` | | | From address of the emails |
-| `OPENPOOL_ALLOWED_ORIGINS` | | the three Open Pool sites | Sites whose pages may call this API, comma-separated |
-| `OPENPOOL_TUNNEL_IMAGE` | | | The image holding `livepeer_runner_tunnel` that member machines run beside each app, pinned by digest (`name@sha256:…`). Without it the agent is not offered and members start their runners by hand |
-| `OPENPOOL_AGENT_IMAGE` | | `tztcloud/openpool-agent:latest` | The member agent's image, shown in the install command |
-| `OPENPOOL_COMPOSE_KEY_FILE` | | `openpool-compose.key` | The key that signs the compose files agents apply. Created on first start. Keep it: agents trust the key they were installed with |
-| `OPENPOOL_KAFKA_BROKERS` | | | Kafka brokers the orchestrator's events are read from, comma-separated |
-| `OPENPOOL_KAFKA_TOPIC` | | | The orchestrator's `-kafkaOrchestratorTopic`. One topic per region |
-| `OPENPOOL_KAFKA_GROUP` | | `openpool-<region id>` | Consumer group, which is how the service remembers where it stopped reading |
-| `OPENPOOL_KAFKA_USER`, `OPENPOOL_KAFKA_PASSWORD` | | | Sign in to Kafka with SASL over TLS |
-| `OPENPOOL_ETH_RPC_URL` | | | Ethereum node the payout wallet sends through. Set together with the keystore |
-| `OPENPOOL_PAYOUT_KEYSTORE` | | | Keystore file of this region's payout wallet |
-| `OPENPOOL_PAYOUT_PASSWORD` | | | The keystore's password; give it as `OPENPOOL_PAYOUT_PASSWORD_FILE` |
-| `OPENPOOL_PAYOUT_INTERVAL` | | `30s` | How often windows are checked and payments moved forward |
-| `OPENPOOL_SETTLE_DELAY` | | `10m` | How long after a window's last round the window is closed, so events in flight are counted |
+- The pool service's settings, and the two images members' machines pull: [docs/pool-service.md](docs/pool-service.md).
+- A region and the sites with Docker Compose: [deploy/README.md](deploy/README.md).
+- Building and tagging the images: `./build-images.sh`, which pushes nothing and ends by listing the commands that would.
 
-Without `OPENPOOL_RESEND_API_KEY` and `OPENPOOL_MAIL_FROM`, email is not sent: notices and the operator's sign-in code are written to the service's log instead. That is for local development only.
+## Documents
 
-Without Kafka, earnings are recorded only from events uploaded to `POST /v1/orchestrator/events`. Without a payout wallet, payout batches are built and can be approved, and nothing is paid.
+| Read | To learn |
+| --- | --- |
+| [DESIGN.md](DESIGN.md) | What the pool does and why: every decision, the member agent, tests, earnings and payouts, the API. |
+| [docs/architecture.md](docs/architecture.md) | What changes with livepeer/node and what stays, flow by flow. |
+| [MIGRATION-PLAN.md](MIGRATION-PLAN.md) | The move: decisions, what was found in production, the build order, the swap. |
+| [docs/live-runner-pool.md](docs/live-runner-pool.md) | What the pool service expects of the orchestrator beside it: the admission webhook, the administrative endpoints, the probe, the events. |
+| [docs/tunnel.md](docs/tunnel.md) | The connection a member's machine opens. |
+| [docs/pool-service.md](docs/pool-service.md) | Every setting of the pool service. |
+| [web/README.md](web/README.md) | The three sites: building, configuring, hosting. |
+| [deploy/README.md](deploy/README.md) | Deploying a region and the sites. |
 
-The orchestrator is started in pool mode, pointing at this service:
+## Where the work stands
 
-```bash
-livepeer -orchestrator -useLiveRunners \
-  -liveRunnerAuthWebhookUrl https://us-east.api.open-pool.com/v1/orchestrator/admit \
-  -liveRunnerPoolSecret <the same secret as OPENPOOL_POOL_SECRET> \
-  -monitor -kafkaBootstrapServers <kafka> -kafkaOrchestratorTopic <topic> \
-  …
-```
+| Step | Work |
+| --- | --- |
+| 0 | This repository: the pool and the tunnel, out of the fork |
+| 1 | `openpool-edge`, against an off-chain livepeer/node |
+| 2 | Money end to end on a devnet: fees, the pot read from the chain, a payout |
+| 3 | A real gateway client against that run |
+| 4 | Deployment files and documents for the new arrangement |
+| 5 | The swap, in production |
+| 6 | The fork retired |
 
-It needs no `-liveRunnerPrices` file: the pool service sends the orchestrator the prices of the apps in its catalog, when the catalog changes and once a minute.
+Work is tracked with [beads](https://github.com/gastownhall/beads), not in this file: `bd ready` lists what can be started and `bd list --status in_progress` what is under way. What each step is, and when it is done, is in [the plan](MIGRATION-PLAN.md#build-order).
 
-## The member agent
+## Contributing
 
-A member's machine runs one agent per region it joined. The agent fetches the machine's compose file from this service, checks the pool's signature and its own allowlist, applies the file with Docker, and reports back. The member starts it once with the command their machine's page shows; [DESIGN.md](DESIGN.md#the-member-agent) describes what it accepts and what it does when things go wrong.
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up, what a change needs before it is merged, and how work is picked up. In short: run `make check`, say in the commit what now exists and why, and keep the documents true.
 
-The pool needs two images in a registry its members can pull from:
+Found a way to take money from the pool or its members, or to run something on a member's machine that the pool did not sign? Please report it privately, through this repository's security advisories, and not in a public issue.
 
-```bash
-# The agent, from this directory.
-docker build -f docker/Dockerfile.agent --build-arg VERSION=0.1.0 -t tztcloud/openpool-agent:0.1.0 .
-docker push tztcloud/openpool-agent:0.1.0
+## Licence
 
-# The tunnel, whose context is the repository root. Pushing prints the digest OPENPOOL_TUNNEL_IMAGE needs.
-docker build -f ../docker/Dockerfile.runner-tunnel -t tztcloud/livepeer-runner-tunnel:0.9.3 ..
-docker push tztcloud/livepeer-runner-tunnel:0.9.3
-```
-
-Then set `OPENPOOL_AGENT_IMAGE=tztcloud/openpool-agent:0.1.0` and `OPENPOOL_TUNNEL_IMAGE=tztcloud/livepeer-runner-tunnel@sha256:<digest>`. Changing the tunnel image changes every machine's compose file, so every agent restarts its tunnels on its next round; sessions in progress on them end.
-
-The agent takes `--pool` (this service's public address), `--key` (the compose public key, which the service logs at start and `GET /v1/public/pool` returns), and `--interval` (default `30s`), and reads the machine's credential from `OPENPOOL_CREDENTIAL` or the file named by `OPENPOOL_CREDENTIAL_FILE`.
+[MIT](LICENSE). The tunnel command and its two packages came from [go-livepeer](https://github.com/livepeer/go-livepeer) and keep its notice, in [LICENSE.go-livepeer](LICENSE.go-livepeer).
