@@ -15,6 +15,8 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
+
+	"github.com/Livepeer-Open-Pool/pool/internal/ledger"
 )
 
 // Chain is the Ethereum node the payout wallet sends through.
@@ -92,6 +94,9 @@ type WalletStatus struct {
 	// AwaitingApprovalWei is what batches waiting for approval would pay.
 	AwaitingApprovalWei string `json:"awaiting_approval_wei"`
 	Error               string `json:"error,omitempty"`
+	// Pot is set when the pot is read from the chain: how far the reading
+	// has got, and why it is stuck if it is. A payout window waits for it.
+	Pot *ledger.ChainStatus `json:"pot,omitempty"`
 }
 
 // Wallet reports the payout wallet's balance and what it has to cover.
@@ -106,6 +111,15 @@ func (s *Service) Wallet(ctx context.Context) (WalletStatus, error) {
 		return status, err
 	}
 	status.OwedWei, status.AwaitingApprovalWei = owed.String(), awaiting.String()
+	if s.cfg.Chain != nil {
+		pot, ok, err := s.cfg.Chain.Status(ctx)
+		if err != nil {
+			return status, err
+		}
+		if ok {
+			status.Pot = &pot
+		}
+	}
 	if s.wallet == nil {
 		return status, nil
 	}

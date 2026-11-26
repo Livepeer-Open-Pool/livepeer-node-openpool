@@ -99,12 +99,23 @@ type chainRead struct {
 	round int64
 	begun bool
 	err   error
+	stuck string // why the reading is not moving, as the reader would say it
 }
 
 func (c *chainRead) ReadThrough(ctx context.Context) (int64, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.round, c.begun, c.err
+}
+
+func (c *chainRead) Status(ctx context.Context) (ledger.ChainStatus, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	status := ledger.ChainStatus{Round: c.round, ReadThroughBlock: 527_000_000}
+	if c.stuck != "" {
+		status.Error = c.stuck
+	}
+	return status, c.begun || c.stuck != "", nil
 }
 
 func (c *chainRead) set(round int64, begun bool, err error) {
@@ -635,4 +646,32 @@ func TestAWindowWaitsUntilTheChainHasBeenReadPastIt(t *testing.T) {
 	batch := p.batch("batch_4100")
 	require.Equal(t, payouts.StatusReady, batch.Status)
 	require.Equal(t, eth(5).String(), batch.PotWei)
+}
+
+func TestTheOperatorIsShownHowFarTheChainHasBeenRead(t *testing.T) {
+	p := newPool(t, eth(100))
+	status, err := p.svc.Wallet(p.ctx)
+	require.NoError(t, err)
+	require.Nil(t, status.Pot, "beside an orchestrator that reports its redemptions there is nothing to show")
+
+	p.read = &chainRead{}
+	p.svc = p.service(p.chain)
+	status, err = p.svc.Wallet(p.ctx)
+	require.NoError(t, err)
+	require.Nil(t, status.Pot, "nor before the reading has begun")
+
+	p.read.set(4107, true, nil)
+	status, err = p.svc.Wallet(p.ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 4107, status.Pot.Round)
+	require.EqualValues(t, 527_000_000, status.Pot.ReadThroughBlock)
+	require.Empty(t, status.Pot.Error)
+
+	// A reader whose Ethereum node is away says so, where the operator looks.
+	p.read.mu.Lock()
+	p.read.stuck = "finalized block: 503 Service Unavailable"
+	p.read.mu.Unlock()
+	status, err = p.svc.Wallet(p.ctx)
+	require.NoError(t, err)
+	require.Equal(t, "finalized block: 503 Service Unavailable", status.Pot.Error)
 }

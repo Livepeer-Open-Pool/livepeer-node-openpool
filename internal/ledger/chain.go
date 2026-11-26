@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	ethcommon "github.com/ethereum/go-ethereum/common"
@@ -83,12 +84,16 @@ type ChainReader struct {
 	chain  Chain
 	cfg    ChainConfig
 
-	mu      sync.Mutex // one pass at a time
-	span    uint64
-	broker  ethcommon.Address
-	rounds  ethcommon.Address
-	checked bool
-	signer  types.Signer
+	mu   sync.Mutex // one pass at a time
+	span uint64
+
+	lastMu      sync.Mutex // what the last pass came to
+	lastErr     string
+	lastErrFrom time.Time
+	broker      ethcommon.Address
+	rounds      ethcommon.Address
+	checked     bool
+	signer      types.Signer
 }
 
 // NewChainReader returns a reader that books what it finds in books.
@@ -185,10 +190,64 @@ func (c *ChainReader) begin(ctx context.Context, head *types.Header) (cursor, er
 	return cur, nil
 }
 
+// ChainStatus is how far the chain has been read for redemptions, for an
+// operator asking why a payout window has not closed.
+type ChainStatus struct {
+	// ReadThroughBlock is the last block read, and Round the round as of it:
+	// every redemption up to there is in the books.
+	ReadThroughBlock uint64 `json:"read_through_block"`
+	Round            int64  `json:"round"`
+	// ReadAt is when the reading last moved forward.
+	ReadAt time.Time `json:"read_at"`
+	// Error is why the last pass failed, and ErrorSince when passes began
+	// to fail; empty while they succeed.
+	Error      string     `json:"error,omitempty"`
+	ErrorSince *time.Time `json:"error_since,omitempty"`
+}
+
+// Status reports how far the reading has got and whether it is stuck. It is
+// false until the first pass has begun the reading.
+func (c *ChainReader) Status(ctx context.Context) (ChainStatus, bool, error) {
+	var status ChainStatus
+	var next uint64
+	var readAt int64
+	err := c.db.QueryRowContext(ctx, `SELECT next_block, round, updated_at FROM chain_scan WHERE id = 1`).Scan(&next, &status.Round, &readAt)
+	began := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return status, false, err
+	}
+	if began {
+		status.ReadThroughBlock, status.ReadAt = next-1, time.UnixMilli(readAt).UTC()
+	}
+	c.lastMu.Lock()
+	defer c.lastMu.Unlock()
+	if c.lastErr != "" {
+		since := c.lastErrFrom
+		status.Error, status.ErrorSince = c.lastErr, &since
+	}
+	// A reader that has never managed a pass has something to say too.
+	return status, began || status.Error != "", nil
+}
+
 // Scan is one pass: it reads the finalized blocks not yet read and records
 // the region's redemptions in them. It can be called at any time and as
 // often as wanted; a block is read once, and a pass that fails loses nothing.
 func (c *ChainReader) Scan(ctx context.Context) error {
+	err := c.scan(ctx)
+	c.lastMu.Lock()
+	defer c.lastMu.Unlock()
+	switch {
+	case err == nil:
+		c.lastErr = ""
+	case c.lastErr == "":
+		c.lastErr, c.lastErrFrom = err.Error(), c.ledger.now().UTC()
+	default:
+		c.lastErr = err.Error() // still failing: since when is kept
+	}
+	return err
+}
+
+func (c *ChainReader) scan(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.prepare(ctx); err != nil {

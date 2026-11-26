@@ -395,6 +395,21 @@ export type Batch = typeof Batch.Type
 
 export const Batches = Schema.Struct({ batches: list(Batch) })
 
+/**
+ * How far a region has read the chain for what its orchestrator redeemed,
+ * which is each window's pot. A window is not closed until the chain has been
+ * read past its last round, so a reading that is stuck holds payouts back.
+ */
+export const PotReading = Schema.Struct({
+  /** Zero until the reading has begun. */
+  read_through_block: Schema.Int,
+  round: Schema.Int,
+  read_at: Time,
+  error: maybe(Schema.String),
+  error_since: maybe(Time),
+})
+export type PotReading = typeof PotReading.Type
+
 export const WalletStatus = Schema.Struct({
   configured: Schema.Boolean,
   address: maybe(Address),
@@ -403,6 +418,8 @@ export const WalletStatus = Schema.Struct({
   owed_wei: Wei,
   awaiting_approval_wei: Wei,
   error: maybe(Schema.String),
+  /** Absent in a region whose orchestrator reports its own redemptions. */
+  pot: maybe(PotReading),
 })
 export type WalletStatus = typeof WalletStatus.Type
 

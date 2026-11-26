@@ -88,6 +88,28 @@ describe("the pool service's JSON", () => {
     expect(batch.items).toEqual([])
   })
 
+  it("reads how far a region has read the chain for its pot, and that it is stuck", () => {
+    // Beside an orchestrator that reports its own redemptions there is no such reading.
+    const fork = Schema.decodeUnknownSync(M.WalletStatus)({ configured: false, owed_wei: "0", awaiting_approval_wei: "0" })
+    expect(Option.isNone(fork.pot)).toBe(true)
+
+    const reading = Schema.decodeUnknownSync(M.WalletStatus)({
+      configured: true, address: "0x52908400098527886E0F7030069857D2E4169EE7", chain_id: 42161, balance_wei: "5", owed_wei: "0", awaiting_approval_wei: "0",
+      pot: { read_through_block: 527786807, round: 4419, read_at: "2026-11-26T17:00:00Z" },
+    })
+    const pot = some(reading.pot)
+    expect(pot.read_through_block).toBe(527786807)
+    expect(pot.round).toBe(4419)
+    expect(Option.isNone(pot.error)).toBe(true)
+
+    const stuck = Schema.decodeUnknownSync(M.WalletStatus)({
+      configured: true, owed_wei: "0", awaiting_approval_wei: "0",
+      pot: { read_through_block: 527786807, round: 4419, read_at: "2026-11-26T17:00:00Z", error: "finalized block: 503", error_since: "2026-11-26T18:30:00Z" },
+    })
+    expect(some(some(stuck.pot).error)).toBe("finalized block: 503")
+    expect(Option.isSome(some(stuck.pot).error_since)).toBe(true)
+  })
+
   it("refuses what it does not understand instead of guessing", () => {
     expect(Schema.decodeUnknownEither(M.Member)({ id: "mem_1", address: "not an address" })._tag).toBe("Left")
     expect(Schema.decodeUnknownEither(M.Runner)({ runner_id: "r", state: "sleeping" })._tag).toBe("Left")

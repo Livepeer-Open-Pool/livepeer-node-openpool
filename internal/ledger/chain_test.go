@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	ethcommon "github.com/ethereum/go-ethereum/common"
@@ -418,15 +419,36 @@ func TestAnEthereumNodeThatFailsLosesNothing(t *testing.T) {
 	p := newPot(t)
 	p.redeem(5000)
 	p.chain.finalize()
+	status := func() ledger.ChainStatus {
+		t.Helper()
+		status, ok, err := p.reader.Status(p.ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		return status
+	}
+	require.EqualValues(t, 1000, status().ReadThroughBlock, "read through the block the reading began at")
+	require.Empty(t, status().Error)
 
 	p.chain.set(func() { p.chain.failing = errors.New("503 Service Unavailable") })
+	stuckAt := p.clock.Now().UTC()
 	require.ErrorContains(t, p.reader.Scan(p.ctx), "503 Service Unavailable")
 	require.Equal(t, "0", p.redeemed(0, 1<<40))
 	require.EqualValues(t, 4100, p.readThrough(), "nothing was read, and the reader does not claim otherwise")
+	// The operator is told why, and since when: a later failure does not move the time.
+	require.Contains(t, status().Error, "503 Service Unavailable")
+	p.clock.Advance(time.Hour)
+	require.Error(t, p.reader.Scan(p.ctx))
+	require.Equal(t, stuckAt, *status().ErrorSince)
+	require.EqualValues(t, 1000, status().ReadThroughBlock)
 
 	p.chain.set(func() { p.chain.failing = nil })
 	p.scan()
 	require.Equal(t, "5000", p.redeemed(0, 1<<40))
+	require.Empty(t, status().Error)
+	require.Nil(t, status().ErrorSince)
+	require.EqualValues(t, 1001, status().ReadThroughBlock)
+	require.EqualValues(t, 4100, status().Round)
+	require.Equal(t, p.clock.Now().UTC(), status().ReadAt)
 }
 
 func TestAnEthereumNodeThatSearchesFewBlocksAtATimeIsAskedForFewer(t *testing.T) {
@@ -537,8 +559,21 @@ func TestTheReaderRefusesAnotherChainOrAControllerThatIsNotOne(t *testing.T) {
 
 func TestBeforeTheFirstPassNothingIsSaidToBeRead(t *testing.T) {
 	b := newBooks(t)
-	reader := ledger.NewChainReader(b.ledger, newPotChain(4100), ledger.ChainConfig{ChainID: potChainID, Controller: controllerAddress})
+	chain := newPotChain(4100)
+	reader := ledger.NewChainReader(b.ledger, chain, ledger.ChainConfig{ChainID: potChainID, Controller: controllerAddress})
 	_, ok, err := reader.ReadThrough(b.ctx)
 	require.NoError(t, err)
 	require.False(t, ok)
+	_, ok, err = reader.Status(b.ctx)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// A reader that cannot even begin still says why.
+	chain.set(func() { chain.failing = errors.New("connection refused") })
+	require.Error(t, reader.Scan(b.ctx))
+	status, ok, err := reader.Status(b.ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Contains(t, status.Error, "connection refused")
+	require.Zero(t, status.ReadThroughBlock)
 }

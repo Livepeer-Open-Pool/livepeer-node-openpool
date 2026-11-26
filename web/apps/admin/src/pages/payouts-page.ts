@@ -1,5 +1,5 @@
-import { Api, type Batch, formatBasisPoints, type WalletStatus } from "@openpool/core"
-import { badge, eth, regionNotices, regionSections, renderQuery, SitePage } from "@openpool/ui"
+import { Api, type Batch, formatBasisPoints, type PotReading, type WalletStatus } from "@openpool/core"
+import { badge, eth, regionNotices, regionSections, renderQuery, SitePage, time } from "@openpool/ui"
 import { Effect, Option } from "effect"
 import { html, nothing } from "lit"
 import { customElement } from "lit/decorators.js"
@@ -42,7 +42,11 @@ export class PayoutsPage extends SitePage {
         </header>
         ${renderQuery(this.#payouts, (results) => html`
           ${regionNotices(results)}
-          ${regionSections(results, (region, detail) => html`${this.#wallet(detail.wallet)} ${this.#batches(region.id, detail.batches)}`)}
+          ${regionSections(results, (region, detail) => html`
+            ${this.#wallet(detail.wallet)}
+            ${Option.match(detail.wallet.pot, { onNone: () => nothing, onSome: (pot) => this.#pot(pot) })}
+            ${this.#batches(region.id, detail.batches)}
+          `)}
         `)}
       </div>
     `
@@ -63,6 +67,30 @@ export class PayoutsPage extends SitePage {
         <dt>Waiting for approval</dt>
         <dd>${eth(wallet.awaiting_approval_wei)}</dd>
         ${Option.match(wallet.error, { onNone: () => nothing, onSome: (error) => html`<dt>Problem</dt><dd>${error}</dd>` })}
+      </dl>
+    `
+  }
+
+  /** Why a window that has ended may not have closed yet: the chain is read for its pot, and only what is final. */
+  #pot(pot: PotReading) {
+    const stuck = Option.match(pot.error, {
+      onNone: () => nothing,
+      onSome: (error) => html`
+        <p class="notice warn">
+          The chain cannot be read for what the orchestrator redeemed${Option.match(pot.error_since, { onNone: () => nothing, onSome: (since) => html`, since ${time(since)}` })}.
+          Payout windows wait until it can. The Ethereum node said: ${error}
+        </p>
+      `,
+    })
+    return html`
+      ${stuck}
+      <dl class="facts card">
+        <dt>Pot read from the chain</dt>
+        <dd>
+          ${pot.read_through_block === 0
+            ? html`<span class="muted">not yet</span>`
+            : html`through block <span class="num">${pot.read_through_block}</span>, in round ${pot.round}, ${time(pot.read_at)}`}
+        </dd>
       </dl>
     `
   }

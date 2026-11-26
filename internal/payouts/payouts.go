@@ -65,6 +65,7 @@ type Config struct {
 // which round, and whether it has been read at all. *ledger.ChainReader is one.
 type ChainProgress interface {
 	ReadThrough(ctx context.Context) (round int64, ok bool, err error)
+	Status(ctx context.Context) (ledger.ChainStatus, bool, error)
 }
 
 // Service runs the pool's payouts.

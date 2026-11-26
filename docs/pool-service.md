@@ -57,7 +57,7 @@ The go-livepeer fork publishes an event for each ticket it redeems, and the pot 
 - It counts the amount paid, which is the ticket's face value unless the customer's deposit and reserve ran short.
 - It reads only finalized blocks, once per `OPENPOOL_PAYOUT_INTERVAL`, and remembers where it stopped. On Arbitrum One the finalized block is about seventeen minutes behind the newest.
 - It starts at the finalized block the first time it runs with the setting. Earlier redemptions are not looked for.
-- A payout window is not closed until the chain has been read into the round after the window's last. While the Ethereum node does not answer, windows wait, and the log says `the chain was not read for redemptions` on every pass.
+- A payout window is not closed until the chain has been read into the round after the window's last. While the Ethereum node does not answer, windows wait, and the log says `the chain was not read for redemptions` on every pass. The admin site's payouts page shows the block and round read through, and, when the reading is stuck, why and since when (`GET /v1/admin/wallet`, under `pot`).
 - The Ethereum node must answer `eth_getLogs` and the `finalized` block tag. One that limits how many blocks a query may cover is asked for fewer.
 
 Events of redeemed tickets are still accepted, so the fork's are counted while it runs. A redemption that arrives both ways is counted once.
