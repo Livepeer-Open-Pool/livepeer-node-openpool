@@ -175,4 +175,4 @@ A runner on probation or suspended is simply not in the list. livepeer/node alre
 | Orchestrator | the fork, `go-livepeer-openpool` | `livepeer/node`, by release |
 | Pool service, agent, sites | the fork, under `pool/` | this repository's root |
 | Tunnel command | the fork, `cmd/livepeer_runner_tunnel`, `ai/runner/tunnel*` | this repository, `cmd/livepeer_runner_tunnel`, `internal/tunnel*` |
-| Edge | (in the orchestrator) | this repository, `cmd/openpool-edge` (to be built) |
+| Edge | (in the orchestrator) | this repository, `cmd/openpool-edge` and `internal/edge`; [what is built so far](edge.md) |

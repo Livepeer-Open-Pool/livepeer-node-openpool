@@ -20,9 +20,10 @@ web-check: ## Sites: lint, typecheck and unit tests (after make web-deps; the co
 	pnpm -C web typecheck
 	pnpm -C web test
 
-build: ## Build the three binaries into ./bin
+build: ## Build the four binaries into ./bin
 	go build -o bin/openpool ./cmd/openpool
 	CGO_ENABLED=0 go build -o bin/openpool-agent ./cmd/openpool-agent
+	CGO_ENABLED=0 go build -o bin/openpool-edge ./cmd/openpool-edge
 	CGO_ENABLED=0 go build -o bin/livepeer_runner_tunnel ./cmd/livepeer_runner_tunnel
 
 test: ## Go tests only

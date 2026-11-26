@@ -12,7 +12,7 @@
 An orchestrator's operator decides who may join, which app each machine runs and what it costs. Open Pool does the rest: it takes applications, starts the apps on members' machines, tests each one before it gets real work and keeps testing it, records what each earned, and every seven rounds pays each member their share of what the orchestrator redeemed.
 
 > [!IMPORTANT]
-> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is designed and not yet built.
+> **This repository is in the middle of a move.** It began as the `pool/` directory of a [fork of go-livepeer](https://github.com/Livepeer-Open-Pool/go-livepeer-openpool), whose orchestrator is what runs in production today. go-livepeer is deprecated. The pool is moving to an unmodified [livepeer/node](https://github.com/livepeer/node) with one new service of its own beside it, `openpool-edge`, which is being built: it holds members' tunnels and asks the pool service who may join, and does not yet register runners with the node.
 >
 > - [docs/architecture.md](docs/architecture.md) sets the arrangement before and after side by side.
 > - [MIGRATION-PLAN.md](MIGRATION-PLAN.md) has the decisions and the build order.
@@ -54,6 +54,7 @@ The reasoning behind each of these is in [DESIGN.md](DESIGN.md).
 | --- | --- |
 | [`cmd/openpool`](cmd/openpool) | The pool service: one per region, beside one orchestrator. Members, machines, assignments, admission, tests, the ledger, payouts, the API the sites call. SQLite. |
 | [`cmd/openpool-agent`](cmd/openpool-agent) | The member agent: keeps a machine running what the pool assigned it, from a signed compose file. |
+| [`cmd/openpool-edge`](cmd/openpool-edge) | The edge: what members' machines connect to beside a livepeer/node. Under construction; [its settings and what it does so far](docs/edge.md). |
 | [`cmd/livepeer_runner_tunnel`](cmd/livepeer_runner_tunnel) | The tunnel that runs beside each app and carries requests to it. [How it connects](docs/tunnel.md). |
 | [`internal/`](internal) | The packages behind those three. `core` holds the pool's rules; `ledger` and `payouts` the money; `compose` what a machine is told to run. |
 | [`web/`](web/README.md) | The three sites, a TypeScript workspace: public, member and admin. Plain files that call each region's pool service from the browser. |
@@ -72,7 +73,7 @@ You need:
 | Docker, with Compose | | Building images; the tests that drive a real Docker daemon |
 
 ```sh
-make build        # openpool, openpool-agent and livepeer_runner_tunnel, into ./bin
+make build        # openpool, openpool-agent, openpool-edge and livepeer_runner_tunnel, into ./bin
 make go-check     # formatting, build, vet and tests
 ```
 
@@ -112,6 +113,7 @@ Three kinds of test are not in `make check`:
 | [docs/live-runner-pool.md](docs/live-runner-pool.md) | What the pool service expects of the orchestrator beside it: the admission webhook, the administrative endpoints, the probe, the events. |
 | [docs/tunnel.md](docs/tunnel.md) | The connection a member's machine opens. |
 | [docs/pool-service.md](docs/pool-service.md) | Every setting of the pool service. |
+| [docs/edge.md](docs/edge.md) | The edge: what is built, its two listeners, its settings. |
 | [web/README.md](web/README.md) | The three sites: building, configuring, hosting. |
 | [deploy/README.md](deploy/README.md) | Deploying a region and the sites. |
 
