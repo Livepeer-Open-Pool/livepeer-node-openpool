@@ -169,7 +169,7 @@ The edge is the only substantial new code. The tunnel's server side exists in th
 
 The list for the day, with its commands, the checks after each step and the way back, is [docs/swap-runbook.md](docs/swap-runbook.md). In short: the new files are prepared beside the old and checked with `preflight.sh` while the old run; on the day the apps are paused, the old orchestrator's unredeemed tickets are counted, the new files are started with `--remove-orphans`, and five checks and one paid request say it worked. Going back is starting the old files again, which works because the new pool service only adds to the database.
 
-The swap has not been rehearsed: there is one production region. What has been run is every program together with real payments on a devnet, and the deployment files behind a real Traefik on one machine.
+The swap has been rehearsed on one machine, from the images and files production runs to the new ones and back (`./e2e.sh swap`), with no chain. The runbook says what that does not show.
 
 ## What gateways are told
 

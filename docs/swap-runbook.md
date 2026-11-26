@@ -2,7 +2,9 @@
 
 This is the list for the day a running region is moved. It is written for the region that exists, `eu-central` on `gpu-eu-central`, whose files are in `/opt/openpool/eu-central`; for another, read its own names for these.
 
-**What it has been tried on.** Every program in the new arrangement has run together with real payments on a devnet (`./e2e.sh`), and the files in `deploy/region` have been started behind a real Traefik on one machine (`./e2e.sh region`). The swap itself, on a host with the old arrangement running, has not been rehearsed: there is one production region and no second one to rehearse on. The steps below are therefore ordered so that each can be checked before the next, and so that going back is starting the old files again.
+**What it has been tried on.** Every program in the new arrangement has run together with real payments on a devnet (`./e2e.sh`), and the files in `deploy/region` have been started behind a real Traefik on one machine (`./e2e.sh region`). The swap itself has been rehearsed on one machine (`./e2e.sh swap`): the images production runs today, started from the compose files on the host (the copies in the repository are theirs byte for byte), with a member's machine serving; then steps 1, 3, 4 and 5 below; then [going back](#going-back). The books came through both ways, and the machine served at each stage.
+
+**What the rehearsal does not show.** It has no chain: the node's wallet, the Ethereum node and the pot are not in it. Its Traefik has a certificate made for the run, not one your resolver issued. The member's tunnel is replaced by hand, where in production each member's agent does it. And it is one machine with one member, not a host with other things on it, which is what `preflight.sh` is for. So the steps are still ordered so that each can be checked before the next.
 
 **What stops and for how long.** Customers' sessions open at the swap end. Members' runners are away from the moment the old orchestrator stops until each has reconnected and passed a test: a few minutes if nothing goes wrong. Nothing is asked of members.
 
@@ -12,8 +14,8 @@ Each of these is a bead; `bd show <id>` has the detail.
 
 | | What | Bead |
 | --- | --- | --- |
-| 1 | The ticket's face value and winning probability are chosen | `openpool-6hk.13` |
-| 2 | The Arbitrum RPC is one that stays up. Today's drops several times a day; livepeer/node stops taking payments while it is away, and the pool service closes no window | `openpool-6tv` |
+| 1 | The ticket's face value and winning probability are chosen: 0.0004 ETH, 1 in 12,500 ([how](../deploy/README.md#the-ticket)) | done, `openpool-6hk.13` |
+| 2 | The Arbitrum RPC is one that stays up. The old region reaches the host's own balancer by its public name, out through a proxy and back, and loses about three requests a day on the way. The new `.env` names the balancer as the container it is on Traefik's network; `preflight.sh` asked it everything the region will | done, `openpool-6tv` |
 | 3 | It is known who starts the protocol's rounds, since the node does not. Looked at 2026-11-26: seven accounts started the last thirty, each within about 24 seconds. [What that means](architecture.md#what-is-given-up) | done, `openpool-6hk.22` |
 | 4 | The images are built from one commit and pushed: `./build-images.sh`, then the tunnel's digest | `openpool-6hk.14` |
 | 5 | The region's redemption wallet exists, holds ETH for gas, and its key and password are backed up somewhere that is not this host | `openpool-6hk.14` |
@@ -61,10 +63,10 @@ It must end with no problem. Some warnings are expected while the old region run
 
    ```bash
    sudo docker run --rm -v openpool-eu-central_orchestrator:/data alpine sh -c \
-     'apk add -q sqlite && sqlite3 "$(find /data -name lpdb.sqlite3 | head -1)" "SELECT count(*) FROM ticketQueue WHERE redeemedAt IS NULL AND txHash IS NULL"'
+     'apk add -q sqlite && f="$(find /data -name lpdb.sqlite3 | head -1)" && sqlite3 "$f" "SELECT count(*) FROM ticketQueue WHERE redeemedAt IS NULL AND txHash IS NULL"'
    ```
 
-   `0` is expected: the region's one closed window had a pot of nothing. If it is not `0`, wait: a ticket is redeemed some forty blocks after it was made. What the old orchestrator redeems reaches the pool service as it always has, through Kafka.
+   `0` is expected: on 2026-11-26 the table had never held a ticket. If it is not `0`, wait: a ticket is redeemed some forty blocks after it was made. What the old orchestrator redeems reaches the pool service as it always has, through Kafka.
 
 4. **Start the new files, and remove what they replace.**
 

@@ -16,6 +16,13 @@
 #   ./e2e.sh region              run it
 #   ./e2e.sh region keep-logs    and keep the logs in .e2e/
 #
+# And a third, for as long as the go-livepeer fork runs in production: the
+# swap of docs/swap-runbook.md rehearsed on this machine, from production's
+# own images and files to deploy/region and back. See test/e2e/swap_test.go.
+#
+#   ./e2e.sh swap                run it
+#   ./e2e.sh swap keep-logs      and keep the logs in .e2e/
+#
 # Needs Go, Docker with the compose plugin, uv (which fetches Python 3.12 and
 # the gateway SDK), and network access to pull the devnet, Kafka, registry
 # and echo images and the livepeer/node release NODE_VERSION names. Takes
@@ -29,6 +36,9 @@ run='TestOpenPool$'
 if [ "${1:-}" = "region" ]; then
   run='TestRegionFiles$'
   shift
+elif [ "${1:-}" = "swap" ]; then
+  run='TestSwapRehearsal$'
+  shift
 fi
 if [ "${1:-}" = "keep-logs" ]; then
   export OPENPOOL_E2E_DIR="$root/.e2e"
@@ -36,4 +46,4 @@ if [ "${1:-}" = "keep-logs" ]; then
   echo "logs: $OPENPOOL_E2E_DIR"
 fi
 
-OPENPOOL_E2E=1 OPENPOOL_E2E_REGION=1 exec go test ./test/e2e -run "$run" -count=1 -v -timeout 30m
+OPENPOOL_E2E=1 OPENPOOL_E2E_REGION=1 OPENPOOL_E2E_SWAP=1 exec go test ./test/e2e -run "$run" -count=1 -v -timeout 30m
