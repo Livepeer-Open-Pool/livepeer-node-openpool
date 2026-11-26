@@ -1,29 +1,30 @@
 # Deploying Open Pool
 
-> **This describes the deployment with the go-livepeer fork's orchestrator,** which is what runs today. The orchestrator's image is built in the fork, not here: `./build-images.sh` builds the other six. The files for livepeer/node replace these in step 4 of [the plan](../MIGRATION-PLAN.md).
+> **These files run the pool on livepeer/node.** They have been started and used on one machine (`./e2e.sh region`), and the node in them has been started on Arbitrum One with a wallet holding nothing. They have not run in production: what runs there today is the go-livepeer fork's orchestrator, deployed from the fork. Moving a running region from the one to the other is in [the plan](../MIGRATION-PLAN.md#the-swap).
 
 Two compose files, deployed separately, both behind a Traefik you already run:
 
 | Directory | What it runs | How many |
 | --- | --- | --- |
-| [`region/`](region/docker-compose.yml) | an orchestrator in pool mode, Kafka (one Redpanda node) and the pool service | one per region, each on its own host |
+| [`region/`](region/docker-compose.yml) | livepeer/node, the edge beside it, Kafka (one Redpanda node) and the pool service | one per region, each on its own host |
 | [`sites/`](sites/docker-compose.yml) | the public, member and admin sites | one, anywhere |
 
-Neither builds anything: they run images from your registry, by the tags in their `.env`.
+Neither builds anything: they run images from a registry, by the tags in their `.env`.
 
 ## 1. Build and publish the images
 
 ```bash
-./build-images.sh        # builds and tags six; pushes nothing. The orchestrator's is built in the fork
+./build-images.sh        # builds and tags seven; pushes nothing
 ```
 
-It ends by listing the tags and the `docker push` commands. The seven images:
+It ends by listing the tags and the `docker push` commands. The images a deployment runs:
 
 | Image | What it is | Runs |
 | --- | --- | --- |
-| `tztcloud/go-livepeer:v<version>-<commit>` | the orchestrator, built from this branch | in `region/` |
+| `livepeer/node:v<version>` | the orchestrator. Livepeer's own image, pulled, not built here | in `region/` |
+| `tztcloud/openpool-edge:<version>` | the edge | in `region/` |
 | `tztcloud/openpool:<version>` | the pool service | in `region/` |
-| `tztcloud/livepeer-runner-tunnel:v<version>-<commit>` | the tunnel, alone | on members' machines, beside each app |
+| `tztcloud/livepeer-runner-tunnel:<version>-<commit>` | the tunnel, alone | on members' machines, beside each app |
 | `tztcloud/openpool-agent:<version>` | the member agent | on members' machines |
 | `tztcloud/openpool-web-marketing:<version>` | the public site | in `sites/` |
 | `tztcloud/openpool-web-member:<version>` | the member site | in `sites/` |
@@ -39,6 +40,8 @@ docker image inspect --format '{{index .RepoDigests 0}}' tztcloud/livepeer-runne
 
 prints `tztcloud/livepeer-runner-tunnel@sha256:…`, which is the value of `TUNNEL_IMAGE` below.
 
+**The tunnel checks the orchestrator's certificate.** A tunnel image built here is for an orchestrator behind Traefik with a certificate an authority signed, which is what these files make. It does not connect to a go-livepeer orchestrator serving its own certificate.
+
 **The public site is built for its addresses.** Its pages carry their own address and the member site's. They default to `https://open-pool.com` and `https://app.open-pool.com`; for others, set `OPENPOOL_SITE_URL` and `OPENPOOL_MEMBER_URL` when building.
 
 ## 2. A region
@@ -50,28 +53,65 @@ cd region
 cp .env.example .env        # and fill it in
 ```
 
-`.env` holds the image tags, the names (`ORCH_HOST`, `POOL_API_HOST`, the three sites' hosts), your Traefik's network, entrypoint and certificate resolver, the chain's RPC address, the orchestrator's account and the operator's email. Point the DNS of `ORCH_HOST` and `POOL_API_HOST` at the host.
+`.env` holds the image tags, the names (`ORCH_HOST`, `POOL_API_HOST`, the three sites' hosts), your Traefik's network, entrypoint and certificate resolver, the chain's RPC address, the two accounts, the ticket's size and the operator's email. Point the DNS of `ORCH_HOST` and `POOL_API_HOST` at the host.
+
+### The two accounts
+
+| Setting | What it is | Its key |
+| --- | --- | --- |
+| `ORCH_ADDRESS` | the orchestrator registered on-chain: tickets are made out to it, and their value is credited to it | not needed on this host, and better kept off it |
+| `REDEMPTION_WALLET` | the wallet this region's node redeems winning tickets with, and pays the gas from | `secrets/node_keystore` |
+
+**Each region has a redemption wallet of its own.** The pool service reads this region's pot from the chain as what `REDEMPTION_WALLET` redeemed for `ORCH_ADDRESS`. Two nodes redeeming from one wallet would each have the other's tickets counted in its pot. `./preflight.sh` refuses to pass when another container on the host has this wallet's key. The wallet holds only ETH for gas.
+
+The orchestrator must be active on-chain, and must keep 100% of fees (a fee share of 0% to delegators): the payout rule takes the whole of what the node redeems as the pot. Registering it, staking and calling reward are done from wherever its key is, with `livepeer chain` ([livepeer/node's guide](https://github.com/livepeer/node/blob/main/docs/chain.md)); nothing here does them. livepeer/node does not call reward and does not start the protocol's rounds.
+
+### The ticket
+
+`TICKET_FACE_VALUE` (wei) and `TICKET_WIN_PROB` (a number out of 2^256) are yours to choose; go-livepeer worked them out, livepeer/node does not. A customer pays in tickets that win now and then: each win pays the face value, and the two numbers multiplied are what a ticket is worth on average.
+
+- The face value must be well above what redeeming a ticket costs in gas, or the node will not redeem it.
+- It must be no more than your customers' signers accept (`MaxTicketEV`, and their deposits).
+- The larger it is, the less often a ticket wins, and the more often a payout window has work done in it and nothing redeemed. Members are paid from what was redeemed in the window.
 
 ### Secrets
 
 Each is a file in `region/secrets/`. All of them must exist before the first start.
 
-| File | What it holds | How to make it |
-| --- | --- | --- |
-| `pool_secret` | shared by the orchestrator and the pool service | `openssl rand -hex 32` |
-| `session_secret` | signs sign-in sessions; **the same file in every region** | `openssl rand -hex 32`, once, then copied |
-| `orch_secret` | the orchestrator's own secret, which no pool member uses | `openssl rand -hex 32` |
-| `orch_keystore/` | a directory holding the key file of the account the node signs with (`ORCH_ETH_ADDRESS`) | your existing keystore |
-| `orch_eth_password` | that key's password | |
-| `payout_keystore` | the key file of this region's payout wallet | `geth account new`, or any tool that writes a keystore file |
-| `payout_password` | that key's password | |
-| `resend_api_key` | the Resend API key the operator's emails are sent with | from Resend |
+| File | What it holds | How to make it | Read by |
+| --- | --- | --- | --- |
+| `pool_secret` | shared by the edge and the pool service | `openssl rand -hex 32` | others |
+| `session_secret` | signs sign-in sessions; **the same file in every region** | `openssl rand -hex 32`, once, then copied | others |
+| `bootstrap_secret` | what registers a runner with the node; only the edge has it | `openssl rand -hex 32 \| tr -d '\n'` | others, or user 65532 alone |
+| `node_keystore` | the key file of `REDEMPTION_WALLET` | `livepeer chain account create`, below | **user 65532 alone** |
+| `node_keystore_password` | that key's password | any way that writes no newline | **user 65532 alone** |
+| `payout_keystore` | the key file of this region's payout wallet | `geth account new`, or any tool that writes a keystore file | others |
+| `payout_password` | that key's password | | others |
+| `resend_api_key` | the Resend API key the operator's emails are sent with | from Resend | others |
 
 ```bash
-chmod 700 secrets && chmod 644 secrets/* && chmod 755 secrets/orch_keystore
+chmod 700 secrets && chmod 644 secrets/*
+sudo chown 65532:65532 secrets/node_keystore secrets/node_keystore_password
+sudo chmod 400 secrets/node_keystore secrets/node_keystore_password
 ```
 
-The directory is closed to other users of the host; the files inside are readable so that the pool service, which does not run as root in its container, can read the ones it is given.
+The directory is closed to other users of the host; the files inside are readable so that the pool service and the edge, which do not run as root in their containers, can read the ones they are given.
+
+Two things about what livepeer/node reads are unlike the rest:
+
+- **It reads a secret byte for byte.** A newline at the end of `bootstrap_secret` or `node_keystore_password` is part of the secret. For the bootstrap secret that never works, because the edge cannot send a newline; the edge refuses to start on such a file. `echo` and most editors write one: use `printf %s` or `tr -d '\n'`.
+- **It reads a key only from a file that is its own.** The node runs as user 65532 and refuses a keystore or password file that anyone but its owner can read. Hence the `chown` and `chmod 400` above.
+
+To make the redemption wallet with the node's own image, so that key and password agree to the byte:
+
+```bash
+umask 077
+openssl rand -hex 24 | tr -d '\n' > secrets/node_keystore_password
+docker run --rm --user "$(id -u)" -v "$PWD/secrets:/s" livepeer/node:v1.0.10 \
+  chain --config= account create --keystore-file /s/node_keystore --keystore-password-file /s/node_keystore_password
+```
+
+(`--user` lets the container read the password file you just made; with a rootless Docker, leave it out.) It prints the address, which is `REDEMPTION_WALLET`. Back the key file and the password up, send the wallet ETH for gas, and then give both files to user 65532 as above.
 
 `SECRETS_DIR` in `.env` says where this directory is. Give its full path when the compose file is run from somewhere else, as Portainer does with a stack.
 
@@ -81,15 +121,17 @@ The directory is closed to other users of the host; the files inside are readabl
 ./preflight.sh          # with sudo if Docker needs it
 ```
 
-It starts nothing and changes nothing. It says what is still missing (settings, secrets, images not yet in the registry, names that do not resolve) and whether starting the region could touch anything already running:
+It starts nothing and changes nothing. It says what is still missing (settings, secrets, images not yet in the registry, names that do not resolve), asks the Ethereum node the things the region will ask it, and says whether starting the region could touch anything already running:
 
 - a Traefik router or service with one of this region's names, or a rule for one of its hostnames, on another container;
-- another container running with the orchestrator's account;
+- another container with the redemption wallet's key;
 - a Docker network overlapping the region's inner one;
 - a port published on the host (the region publishes none);
-- a TCP router that takes every name, which would take the orchestrator's connections.
+- a TCP router that takes the orchestrator's name, which the go-livepeer orchestrator these files replace has.
 
-Everything the region creates is named after it: the compose project `openpool-<region>`, its volumes and inner network, and the Traefik routers `openpool-api-<region>` and `openpool-orch-<region>`. It joins your Traefik's network and adds nothing else to it.
+Of the Ethereum node it checks the chain, the `finalized` block, a search of the logs of 10,000 blocks, and that the redemption wallet holds ETH. Of the secrets it checks who can read each, that the node's key is the redemption wallet's, and that the bootstrap secret has no newline.
+
+Everything the region creates is named after it: the compose project `openpool-<region>`, its volumes and inner network, and the Traefik routers `openpool-api-<region>`, `openpool-orch-<region>` and `openpool-edge-<region>`. It joins your Traefik's network and adds nothing else to it.
 
 ### Start it
 
@@ -97,50 +139,47 @@ Everything the region creates is named after it: the compose project `openpool-<
 docker compose up -d
 docker compose ps                                  # all healthy
 curl https://<POOL_API_HOST>/healthz               # 200
-curl -k https://<ORCH_HOST>/discovery              # the orchestrator, through Traefik
+curl https://<ORCH_HOST>/discovery                 # the node, through Traefik: [] until a runner is active
+docker compose logs edge | grep "registered with the node"
 ```
+
+No `-k`: the orchestrator's name has a certificate an authority signed.
 
 ### What Traefik is asked to do
 
 | Service | Router | Why |
 | --- | --- | --- |
-| pool service | HTTP router for `POOL_API_HOST`, with a certificate from your resolver, to port 8090 | browsers call it from the three sites |
-| orchestrator | TCP router for `ORCH_HOST` with TLS passed through, to port 8935 | an orchestrator serves its own self-signed certificate, which Livepeer gateways and the tunnel expect; Traefik forwards the connection without ending TLS |
+| pool service | `POOL_API_HOST`, to port 8090 | browsers call it from the three sites |
+| edge | `ORCH_HOST`, paths under `/runners/`, to port 8945 | members' machines register there and hold their tunnels open |
+| node | everything else of `ORCH_HOST`, to port 8935 | customers: discovery, sessions, payments, the apps |
 
-The pool service's name needs a certificate browsers accept: either `TRAEFIK_CERTRESOLVER` names a resolver that issues one, or a proxy that accepts Traefik's own certificate, such as Cloudflare's, is in front of that name. `./preflight.sh` warns when your Traefik is serving its self-signed certificate. The orchestrator's name is never proxied.
+All three are HTTP routers on the same HTTPS entrypoint with a certificate from `TRAEFIK_CERTRESOLVER`. The resolver must be one that issues certificates: gateways and members' tunnels check the orchestrator's, and browsers the pool service's. `./preflight.sh` warns when your Traefik is serving its own self-signed certificate.
 
-Both use the same HTTPS entrypoint. If you would rather publish the orchestrator's port directly, remove its labels, add `ports: ["8935:8935"]`, and set `ORCH_PUBLIC_PORT=8935` in `.env`.
+Three things the node needs of the proxy, all of which Traefik does unasked:
 
-The orchestrator's CLI port, which controls the node, listens only on the compose file's inner network at a fixed address. It is not reachable from the Traefik network or from outside.
+- **The host is passed on.** A node told its public address answers only requests for that name. That is also why the edge is told the same address: it reaches the node on the inner network and asks for that name too.
+- **WebSocket connections are passed on,** and left open: a member's tunnel is one, for as long as the machine runs.
+- **Nothing else is in front.** The files have been tried with Traefik alone. A proxy such as Cloudflare's in front of `ORCH_HOST` would have to carry a WebSocket connection for days and a long streamed answer without cutting either, and that has not been tried: point `ORCH_HOST` at the host itself.
 
-### The orchestrator's account
-
-The node needs one key: the account it signs with and sends transactions from, `ORCH_ETH_ADDRESS`, whose key file is in `secrets/orch_keystore/`. There are two ways to set it up.
-
-| | `ORCH_ETH_ADDRESS` | `ORCH_ONCHAIN_ADDRESS` | `ORCH_REWARD` |
-| --- | --- | --- | --- |
-| The node's account is the registered orchestrator | the orchestrator | empty | `true`, on one node |
-| The registered orchestrator is another account, and this node only redeems tickets for it | an account of the node's own, holding only ETH for gas | the orchestrator | `false` |
-
-In the second, tickets are made out to the orchestrator and their value is credited to it on-chain, while the key that holds its stake stays off this host. An account for each node is the cleaner arrangement. Nodes that share one still work: when two send at the same moment one of the transactions is refused and that node sends it again. `./preflight.sh` warns when another container on the host has this node's key.
-
-What the pool counts as a window's pot is what this node redeemed, whichever account it was credited to.
+The node's metrics port and the edge's two inner ports listen only on the compose file's inner network, at fixed addresses. They are not reachable from the Traefik network or from outside. Whoever can reach the edge's inner ports can use members' apps without paying and change any runner's state: nothing else may be put on that network.
 
 ### After the first start
 
-1. **Activate the orchestrator on-chain**, if the node's account is the orchestrator and is not active yet. `livepeer_cli` may send transactions only while `ORCH_CLI_TX_ROUTES=true` is in `.env`: set it, `docker compose up -d`, run `docker compose exec orchestrator livepeer_cli -host 172.31.250.10 -http 7935`, and set it back to `false` afterwards. Set `ORCH_REWARD=true` if this node is to call reward. Skip this step when the orchestrator is another account (see below). Either way the orchestrator must keep 100% of fees (a fee share of 0% to delegators): the payout rule assumes the whole of what the node redeems is the pot.
-2. **Fund the payout wallet** with ETH on Arbitrum. The admin site shows its address and balance.
-3. **Sign in to the admin site** and set the region up: GPU models, apps, the terms. A region takes applications once the pool's terms are published in it.
+1. **Fund the payout wallet** with ETH on Arbitrum. The admin site shows its address and balance.
+2. **Sign in to the admin site** and set the region up: GPU models, apps, the terms. A region takes applications once the pool's terms are published in it.
+3. **Tell your customers** the orchestrator's address, `https://<ORCH_HOST>`. A gateway's `livepeer signer` names it in `Orchestrators`, or its discovery webhook returns `https://<ORCH_HOST>/discovery`.
 
 ### Trying it without a chain
 
-To check names, Traefik and secrets before going on-chain, start with the orchestrator off-chain and no payout wallet:
+To check names, Traefik and secrets before going on-chain, start with the node off-chain and no wallets:
 
 ```bash
 docker compose -f docker-compose.yml -f offchain.override.yml up -d
 ```
 
-Everything works except payments: sign in, define apps, connect a machine. Start again without the override when ready; the volumes are kept.
+It needs only `pool_secret`, `session_secret`, `bootstrap_secret` and `resend_api_key` in `secrets/`. Everything works except payments: sign in, define apps, connect a machine, call an app. Start again without the override when ready; the volumes are kept.
+
+`./e2e.sh region`, in the repository's root, does this on one machine with a Traefik of its own, and puts a member's machine and a customer through it.
 
 ## 3. The sites
 
@@ -157,12 +196,15 @@ Each region's `.env` must name the three sites' hosts, or its pool service refus
 
 ## 4. Another region
 
-A second region is the `region/` directory on another host with its own `.env` (another `REGION_ID`, names, orchestrator account, payout wallet, Kafka topic) and **the same `session_secret`**. Then add it to the sites' `config.json`. Regions share nothing else: each has its own members, catalog, books and wallet. The admin site copies apps between regions and publishes the pool's terms to all of them.
+A second region is the `region/` directory on another host with its own `.env` (another `REGION_ID`, names, **redemption wallet**, payout wallet, Kafka topic) and **the same `session_secret`**. `ORCH_ADDRESS` may be the same orchestrator. Then add it to the sites' `config.json`. Regions share nothing else: each has its own members, catalog, books and wallet. The admin site copies apps between regions and publishes the pool's terms to all of them.
 
 ## Keeping it running
 
 - **Back up the `openpool` volume.** It holds the region's database (members, earnings, payments) and the key that signs what members' machines run. Without the key every member has to install the agent again.
-- **Upgrade** by changing a tag in `.env`, then `docker compose pull && docker compose up -d`. The pool service is back within seconds; Traefik routes to it once it is healthy.
+- **Keep the `node` volume.** It holds the winning tickets the node has not redeemed yet. `docker compose exec node livepeer orchestrator redemptions` lists them; livepeer/node's [recovery guide](https://github.com/livepeer/node/blob/main/docs/payment-recovery.md) says what each state means.
+- **Upgrade** by changing a tag in `.env`, then `docker compose pull && docker compose up -d`. The pool service is back within seconds; Traefik routes to it once it is healthy. Upgrading the orchestrator is changing `NODE_IMAGE`; `NODE_VERSION` in the repository's root is the release the tests ran against.
+- **Restarting the node** ends the sessions it has; members' tunnels stay up, and the edge registers the runners again when the node is back. **Restarting the edge** drops every tunnel: each machine reconnects and is tested again before it serves, so the pool is away for as long as a test takes.
+- **Watch the Ethereum node.** While it does not answer, the node takes no payments, redeems nothing, and the pool service closes no payout window. `docker compose logs openpool | grep "chain was not read"` says when the pot could not be read.
 - **Changing `TUNNEL_IMAGE`** changes what every machine runs, so every agent restarts its tunnels on its next round and sessions on them end. Do it when the pool is quiet.
 - **A new version of an app** is released on the admin site, not here. It reaches machines a few at a time.
-- **Logs:** `docker compose logs -f openpool` and `orchestrator`. With no Resend key the operator's sign-in code is written to the pool service's log instead of being emailed.
+- **Logs:** `docker compose logs -f openpool`, `edge` and `node`. With no Resend key the operator's sign-in code is written to the pool service's log instead of being emailed.

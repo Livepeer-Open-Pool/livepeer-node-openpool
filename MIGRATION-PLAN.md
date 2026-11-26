@@ -144,6 +144,15 @@ Step 2 as built (`./e2e.sh`, `test/e2e`). The devnet is Livepeer's own image of 
 
 Step 3 as built. You asked that I run a test gateway rather than wait for one of yours, so `./e2e.sh` has two customers. One is written out in the test, request by request, to show the exchange. The other is Livepeer's published gateway SDK (`livepeer-gateway` 1.0.0 from PyPI, `test/e2e/gateway_client.py`), given its signer's address and the app's name and nothing else: it finds the member's runner through the signer's `/discover-orchestrators`, pays and is answered. The node is behind HTTPS in that run and every certificate is checked. What it does not show is one of your own gateways; if one of them does more than the SDK does, that is still worth a run against `./e2e.sh keep-logs`.
 
+Step 4 as built (`deploy/`). The node is told everything by flags in the compose file, from `.env`, so there is no TOML file to keep in step with it. Traefik has three HTTP routers with the resolver's certificate: the pool service's name, `/runners/` of the orchestrator's name to the edge, and the rest of it to the node; the TCP router that passed TLS through is gone. The node's metrics port and the edge's two inner ports are bound to fixed addresses on the inner network. Two checks of the files, both run:
+
+- `./e2e.sh region` starts them behind a real Traefik with no chain and puts a member's machine and a customer through them. It found that the node wants its `unsafe@` prefix for the inner address too, and a mistake of mine in the off-chain variant.
+- The node from these files was started on Arbitrum One with a wallet holding nothing and some active orchestrator's address: it came up ready, with the key file owned and closed as the node requires.
+
+`preflight.sh` now also asks the Ethereum node what the region will ask it, checks who owns the node's key and that the bootstrap secret has no newline, and refuses another container holding the redemption wallet's key. It has been run on my machine against Arbitrum One. **It has not been run on `gpu-eu-central`:** that needs the files copied there, which is yours to allow, and it cannot pass until the redemption wallet exists and the ticket's size is chosen (`openpool-6hk.14`, `.13`).
+
+Building these files also changed the tunnel command: it now checks the orchestrator's certificate unless told not to, where the fork's skipped the check by default. A member's credential travels on that connection.
+
 The edge is the only substantial new code. The tunnel's server side exists in the fork already (`ai/runner/live_runner_tunnel.go`, about 180 lines) and is ported, not written.
 
 ## Settings to get right
@@ -151,7 +160,7 @@ The edge is the only substantial new code. The tunnel's server side exists in th
 - **Secrets are read as exact bytes.** A password file ending in a newline no longer unlocks its key. A new wallet made with `livepeer chain account create` avoids the question for the keystore; the bootstrap secret is written without a newline.
 - **Keystore and password must be readable by their owner only,** and the node runs as user 65532. Today's `chmod 644 secrets/*` fails the node's check. These two files get their own owner and mode.
 - **Ticket face value and winning probability are yours to choose.** go-livepeer worked them out; the node does not. The face value must be well above the gas a redemption costs and no more than what your gateways' deposits cover. The larger it is, the less often a window has a pot at all.
-- **`Listen` and `MetricsListen` need the `unsafe@` prefix** to bind inside a container. The metrics port stays on the inner network; the edge reads it.
+- **`Listen` and `MetricsListen` need the `unsafe@` prefix** for any address but loopback, a fixed inner address included. The metrics port is bound to the node's inner address alone; the edge reads it.
 - **`RunnerGrants`** names the inner network, or the node refuses to call the edge.
 - **`ServiceURL`** is the public HTTPS address. `RunnerServiceURL` stays unset: members' apps reach the node from outside.
 - **A node with a `ServiceURL` answers only requests for that host.** Traefik passes the host on, which is its default. The edge reaches the node on the inner network and is told the same address, `OPENPOOL_EDGE_NODE_PUBLIC_URL`, so that it asks for that host too. Left out, the node answers the edge `route not found`: no runner is registered and no price is read. The end-to-end run found this, and runs this way.
@@ -161,7 +170,7 @@ The edge is the only substantial new code. The tunnel's server side exists in th
 Before the window:
 
 1. Steps 0 to 4 are done and the images are pushed.
-2. The redemption wallet exists, is funded and is backed up.
+2. The redemption wallet exists, is funded and is backed up, and `./preflight.sh` passes on the host with the new files and nothing started.
 3. The RPC is steady.
 4. Gateways have the notice and the time.
 5. `sqlite3 … ".backup"` of the pool service's database, and a copy of `openpool-compose.key`. A copy of the orchestrator's volume.
@@ -171,9 +180,9 @@ In the window:
 
 1. Pause the apps on the admin site, so no new work starts.
 2. Look at the old orchestrator's queue of winning tickets. If it is empty, stop it. If not, leave it running as a service of its own, without Traefik labels, until it has redeemed them; its redemptions still arrive through Kafka and the new stack's come from the chain, from another wallet, so nothing is counted twice.
-3. `docker compose pull && docker compose up -d` with the new files: node, edge, the new pool service. Redpanda is untouched.
+3. `docker compose pull && docker compose up -d --remove-orphans` with the new files and a `.env` written from the new `.env.example`: node, edge, the new pool service. Redpanda is untouched. `--remove-orphans` matters: the old orchestrator's container is no service of the new file, and while it runs its TCP router takes every connection to the orchestrator's name before the new routers see one. If it still has tickets to redeem (step 2), start it again afterwards under another name with no Traefik labels.
 4. The pool service now names the new tunnel image. Within a minute each agent replaces its tunnels, which register with the edge, are tested and go active.
-5. Check: the node's `/readyz`; `curl https://<ORCH_HOST>/discovery` without `-k`; one paid request from a test client; its session in the ledger.
+5. Check: `docker compose ps` all healthy; `docker compose logs edge | grep "registered with the node"`; `curl https://<ORCH_HOST>/discovery` without `-k`; one paid request from a test client (`test/e2e/gateway_client.py` with your signer is one); its session in the ledger.
 6. Switch the gateways on.
 
 To go back: start the previous compose file with the previous `.env`. The old orchestrator's volume was not touched; the agents follow the tunnel image back. For this to work the new pool service may only add to the database, never change what the old one reads. If that cannot be kept, going back also means restoring the backup.

@@ -82,12 +82,18 @@ func (h *harness) runWith(env []string, dir, name string, args ...string) string
 	return strings.TrimSpace(string(out))
 }
 
-// tlsFront is the reverse proxy an operator puts in front of the node: it
-// serves HTTPS on the address customers use and passes each request on with
-// the host it was asked for, as Traefik does. Its certificate is signed by an
-// authority made for the run, whose certificate is written to a file for the
-// programs that are to trust it: nothing in the run skips certificate checks.
-func (h *harness) tlsFront(host string, port int, upstream string) (caFile string, roots *x509.CertPool) {
+// authority is a certificate authority made for the run, and one certificate
+// it signed. Its own certificate is in a file, for the programs that are to
+// trust it: nothing in the run skips certificate checks.
+type authority struct {
+	caFile  string
+	roots   *x509.CertPool
+	leafDER []byte
+	leafKey *ecdsa.PrivateKey
+}
+
+// newAuthority signs a certificate for the hosts, which are names or addresses.
+func (h *harness) newAuthority(hosts ...string) *authority {
 	h.t.Helper()
 	newKey := func() *ecdsa.PrivateKey {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -102,18 +108,40 @@ func (h *harness) tlsFront(host string, port int, upstream string) (caFile strin
 	}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
 	require.NoError(h.t, err)
-	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: host},
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: hosts[0]},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses: []net.IP{net.ParseIP(host)},
-	}, caTemplate, &leafKey.PublicKey, caKey)
+	}
+	for _, host := range hosts {
+		if ip := net.ParseIP(host); ip != nil {
+			leaf.IPAddresses = append(leaf.IPAddresses, ip)
+		} else {
+			leaf.DNSNames = append(leaf.DNSNames, host)
+		}
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, caTemplate, &leafKey.PublicKey, caKey)
 	require.NoError(h.t, err)
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
-	caFile = h.file("secrets/ca.pem", string(caPEM))
-	roots = x509.NewCertPool()
-	require.True(h.t, roots.AppendCertsFromPEM(caPEM))
+	a := &authority{caFile: h.file("secrets/ca.pem", string(caPEM)), roots: x509.NewCertPool(), leafDER: leafDER, leafKey: leafKey}
+	require.True(h.t, a.roots.AppendCertsFromPEM(caPEM))
+	return a
+}
 
+// pem is the signed certificate and its key, as a reverse proxy reads them.
+func (a *authority) pem(t *testing.T) (certificate, key []byte) {
+	t.Helper()
+	keyDER, err := x509.MarshalECPrivateKey(a.leafKey)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.leafDER}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+}
+
+// tlsFront is the reverse proxy an operator puts in front of the node: it
+// serves HTTPS on the address customers use and passes each request on with
+// the host it was asked for, as Traefik does.
+func (h *harness) tlsFront(host string, port int, upstream string) (caFile string, roots *x509.CertPool) {
+	h.t.Helper()
+	signed := h.newAuthority(host)
 	target, err := url.Parse(upstream)
 	require.NoError(h.t, err)
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -122,13 +150,13 @@ func (h *harness) tlsFront(host string, port int, upstream string) (caFile strin
 		r.SetXForwarded()
 	}}
 	listener, err := tls.Listen("tcp", fmt.Sprintf("%s:%d", host, port), &tls.Config{
-		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}},
+		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{signed.leafDER}, PrivateKey: signed.leafKey}},
 	})
 	require.NoError(h.t, err)
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	h.t.Cleanup(func() { _ = server.Close() })
-	return caFile, roots
+	return signed.caFile, signed.roots
 }
 
 func (h *harness) docker(args ...string) { h.t.Helper(); h.run(h.dir, "docker", args...) }
