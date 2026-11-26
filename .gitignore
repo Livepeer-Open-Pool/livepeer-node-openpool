@@ -5,5 +5,10 @@
 *.db-wal
 # The key that signs compose files: a secret, made on first start.
 openpool-compose.key
-# Logs of pool/e2e.sh keep-logs.
+# Logs of e2e.sh keep-logs.
 .e2e/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+.beads-credential-key
+.beads/proxieddb/

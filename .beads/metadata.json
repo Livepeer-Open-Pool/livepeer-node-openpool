@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "openpool",
+  "project_id": "58838ad3-ef73-4666-a4d3-1df1697cae6c"
+}
