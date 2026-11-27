@@ -180,7 +180,7 @@ export class AppPage extends SitePage {
           <label>
             Discovery text
             <textarea name="discovery" maxlength="2000">${value("discovery", "")}</textarea>
-            <span class="hint">What customers see when they discover the app on the orchestrator.</span>
+            <span class="hint">What each of the app's runners declares to gateways, as its metadata in the orchestrator's discovery. <code>{{image}}</code> becomes the image a machine runs and <code>{{revision}}</code> a value that changes with each version. Saving a change restarts the app's tunnels on every machine.</span>
           </label>
         </fieldset>
 

@@ -95,11 +95,15 @@ func startRunnerAs(t *testing.T, e *edgeServers, target, mode string) *tunnelcli
 	return client
 }
 
+// runnerDeclaration is what the tests' runner declares to gateways, in the
+// shape a gateway that approves runners by their declaration asks for.
+const runnerDeclaration = `{"deployment_revision":"sha256:8c70ba7a","endpoints":{"speech":{"path":"/v1/audio/speech"}},"runner_id":"openpool-echo","runtime":{"image":"example/echo@sha256:3eb08106","name":"proxy"}}`
+
 func startRunnerMode(t *testing.T, e *edgeServers, target, mode string) (*tunnelclient.Client, context.CancelFunc, <-chan struct{}) {
 	t.Helper()
 	client, err := tunnelclient.New(tunnelclient.Config{
 		Orchestrator: e.public.URL, Credential: "credential-1", Target: target, Health: "/health",
-		App: "echo", Mode: mode, Version: "1.0.0", Capacity: 2, Logger: quiet(),
+		App: "echo", Mode: mode, Version: "1.0.0", Capacity: 2, Metadata: runnerDeclaration, Logger: quiet(),
 	})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

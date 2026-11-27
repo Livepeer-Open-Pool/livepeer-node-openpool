@@ -151,6 +151,22 @@ func TestTheAgentKeepsAMachineRunningWhatItIsAssigned(t *testing.T) {
 	require.Equal(t, []string{next}, apps)
 	require.Contains(t, string(docker.File), `"2.0.0"`)
 
+	// The operator says what the app's runners declare to gateways; the
+	// machine's tunnel is restarted declaring it, for the image it runs.
+	ups := docker.Ups
+	e.ok(http.StatusOK, "PUT", "/v1/admin/apps/"+flux.ID, admin, core.AppInput{
+		Mode: flux.Mode, Price: flux.Price, DefaultCapacity: flux.DefaultCapacity, MaxCapacity: flux.MaxCapacity,
+		Discovery: `{"image":"{{image}}","revision":"{{revision}}"}`,
+	}, nil)
+	require.NoError(t, a.Step(context.Background()))
+	require.Equal(t, ups+1, docker.Ups)
+	for _, service := range docker.Running(t).Services {
+		if service.Image == tunnelImage {
+			require.Equal(t, []string{"-metadata", `{"image":"` + next + `","revision":"` + core.Revision("flux/schnell", "2.0.0", container) + `"}`},
+				service.Command[len(service.Command)-2:])
+		}
+	}
+
 	// With nothing assigned, everything the pool started is stopped.
 	e.ok(http.StatusOK, "PUT", "/v1/admin/machines/"+machine.ID+"/assignments", admin, map[string]any{"assignments": []map[string]any{}}, nil)
 	require.NoError(t, e.core.Reconcile(context.Background()))

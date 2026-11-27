@@ -231,10 +231,27 @@ A member whose application is approved in two regions is two independent members
 | Eligible GPUs | which supported models may be assigned it |
 | Capacity | default and maximum concurrent sessions per machine |
 | Test | see [Tests](#tests-promotion-and-suspension) |
-| Discovery text | what customers see in discovery |
+| Discovery text | what each of the app's runners declares to gateways: see [What a runner declares](#what-a-runner-declares) |
 | Offered | pausing an app stops new work and hides it from customers |
 
 Apps and prices are per region. The admin site can copy an app to another region.
+
+### What a runner declares
+
+The orchestrator's discovery lists each runner with a `metadata` string, which livepeer/node passes on unchanged. A gateway may ask more of it than a description: BlueClaw's pays only a runner whose metadata names the image it runs and a revision of the deployment, and approves that exact revision.
+
+The app's discovery text is that string. The pool fills in two placeholders, for the version and container a machine was last told to run:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `{{image}}` | the container's image, `name@sha256:…` |
+| `{{revision}}` | `sha256:` and the SHA-256 of the JSON object `{"app":…,"version":…,"container":…}`, the container as the catalog holds it |
+
+An app's container changes only together with its version, so **the revision changes when a version is released and at no other time**: not with the price, the capacity, the test or the text around it. Machines running the same release declare the same revision, in any region. During a rollout a machine waiting its turn still declares the release it still runs.
+
+The filled-in text is at most 1,024 bytes, which is what the edge and the node take; a text or a version that would exceed it is refused. Any other `{{…}}` is refused as a mistake. The pool does not read the text otherwise: what a gateway wants in it is between the operator and the gateway.
+
+The text reaches a machine as the tunnel's `-metadata` argument in its compose file. Changing it therefore changes the file of every machine that runs the app, at once and not a few at a time: each agent restarts the app's tunnel, and the new runner is tested before it serves. An app with no text has no such argument, and its file is what it always was.
 
 ### Machines, assignments and credentials
 
@@ -254,6 +271,7 @@ The orchestrator calls `POST /v1/orchestrator/admit` when a runner registers, wi
 3. The runner's mode matches the app's.
 4. The runner's version is the one the machine was last told to run, or the app's required version, or the previous one while its deadline has not passed.
 5. The runner's capacity is within the assignment's cap.
+6. The runner's metadata is [what the pool told its machine to declare](#what-a-runner-declares), or empty. A tunnel started before the app had a discovery text declares nothing and stays admitted; gateways that ask for a declaration pass it by.
 
 It answers with the member, the payout address, and the state `probation`. A refusal carries a reason the member's agent logs, for example `this machine is not assigned flux/schnell`.
 
@@ -278,7 +296,7 @@ Every 30 seconds it repeats three steps:
 2. **Verify and apply.** It checks the signature against the public key it was started with and refuses anything else, a file issued for another machine, and a file older than one it already applied. It then checks the file against its own allowlist, whoever signed it: decoding is strict, so a key the agent does not know is refused, and privileged mode, host networking, host process space, added capabilities, devices, published ports, secrets, includes and volume or network drivers are keys it does not know. Images must be pinned by digest; a mount must be a named volume declared in the file; a network must be one declared in the file; only NVIDIA GPUs may be reserved. Then it runs `docker compose up --detach --remove-orphans` when the file changed, and again every five minutes, which brings back a container removed by hand.
 3. **Report** `POST /v1/agent/report`: the containers and their state and health, the GPUs `nvidia-smi` lists, its own version, the file it applied, and the error if it could not apply it. Member and operator see the report on the machine's page, so "why is nothing running" has an answer there.
 
-The compose file has, per assignment, the app's container and a `livepeer_runner_tunnel` container on a private network of their own. The app's port is never published on the host. The credential is not in the file: the file says `${OPENPOOL_CREDENTIAL}` and the agent supplies the value from its own environment when it applies it, so the signed file contains no secret. A `$` in anything the operator wrote is escaped, so it cannot become a variable. Model files go in a named volume per app, which a new version of the app keeps.
+The compose file has, per assignment, the app's container and a `livepeer_runner_tunnel` container on a private network of their own. The app's port is never published on the host. The credential is not in the file: the file says `${OPENPOOL_CREDENTIAL}` and the agent supplies the value from its own environment when it applies it, so the signed file contains no secret. A `$` in anything the operator wrote is escaped, so it cannot become a variable. An app with a discovery text gives its tunnel [what to declare](#what-a-runner-declares) as `-metadata`. Model files go in a named volume per app, which a new version of the app keeps.
 
 A draining assignment stays in the file until its runner is gone, which is what lets its sessions finish. Containers are kept in a Compose project named after the pool's address, so a machine that joined two regions runs one agent for each without either removing the other's containers.
 

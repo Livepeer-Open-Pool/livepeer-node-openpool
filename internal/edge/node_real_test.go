@@ -135,6 +135,30 @@ func (n *realNode) discovered(runnerID string) (string, bool) {
 	return "", false
 }
 
+// declared returns what the node's discovery says the runner declares.
+func (n *realNode) declared(t *testing.T, runnerID string) string {
+	t.Helper()
+	res, err := http.Get(n.url + "/discovery")
+	require.NoError(t, err)
+	defer res.Body.Close()
+	var entries []struct {
+		Runners []struct {
+			URL      string `json:"url"`
+			Metadata string `json:"metadata"`
+		} `json:"runners"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&entries))
+	for _, entry := range entries {
+		for _, runner := range entry.Runners {
+			if strings.Contains(runner.URL, "/apps/"+runnerID+"/") {
+				return runner.Metadata
+			}
+		}
+	}
+	t.Fatalf("the node's discovery does not list %s", runnerID)
+	return ""
+}
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -184,6 +208,7 @@ func TestAnActiveRunnerIsServedThroughAnUnmodifiedNode(t *testing.T) {
 			return ok
 		}, 5*time.Second, 20*time.Millisecond)
 		require.Equal(t, node.url+"/apps/"+runnerID+"/app", address, "the runner's public address carries the pool's own id for it")
+		require.Equal(t, runnerDeclaration, node.declared(t, runnerID), "a gateway reads the runner's declaration as the machine was told to make it")
 
 		res, err := http.Post(address+"/v1/echo?x=1", "application/json", strings.NewReader(`{"hello":"world"}`))
 		require.NoError(t, err)

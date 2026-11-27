@@ -39,6 +39,9 @@ type App struct {
 	Mode     string
 	Version  string
 	Capacity int
+	// Declaration is what the app's runner tells gateways about itself, as
+	// its metadata in the orchestrator's discovery; empty declares nothing.
+	Declaration string
 
 	Image      string
 	Command    []string
@@ -189,6 +192,9 @@ func Generate(spec Spec) ([]byte, error) {
 			"-capacity", strconv.Itoa(app.Capacity),
 			"-version", literal(app.Version),
 			"-health", app.HealthPath,
+		}
+		if app.Declaration != "" {
+			command = append(command, "-metadata", literal(app.Declaration))
 		}
 		file.Services[tunnelService] = Service{
 			Image:      spec.TunnelImage,

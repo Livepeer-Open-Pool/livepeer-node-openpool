@@ -92,15 +92,17 @@ type App struct {
 	Container               Container  `json:"container"`
 	// EligibleGPUs are the GPU models a machine needs one of to be assigned
 	// the app; empty means any.
-	EligibleGPUs    []string  `json:"eligible_gpus"`
-	DefaultCapacity int       `json:"default_capacity"`
-	MaxCapacity     int       `json:"max_capacity"`
-	Test            Test      `json:"test"`
-	Discovery       string    `json:"discovery"`
-	Description     string    `json:"description"`
-	Offered         bool      `json:"offered"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	EligibleGPUs    []string `json:"eligible_gpus"`
+	DefaultCapacity int      `json:"default_capacity"`
+	MaxCapacity     int      `json:"max_capacity"`
+	Test            Test     `json:"test"`
+	// Discovery is what the app's runners declare to gateways, as their
+	// metadata in the orchestrator's discovery: see Declaration.
+	Discovery   string    `json:"discovery"`
+	Description string    `json:"description"`
+	Offered     bool      `json:"offered"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // AppInput is what the operator supplies for an app. Name, RequiredVersion
@@ -197,6 +199,10 @@ func (s *Service) validateApp(ctx context.Context, in AppInput) (AppInput, error
 	}
 
 	if in.Test, err = s.validateTest(ctx, in.Test); err != nil {
+		return in, err
+	}
+	in.Discovery = strings.TrimSpace(in.Discovery)
+	if err := validateDiscovery(in.Discovery, in.Name, in.RequiredVersion, in.Container); err != nil {
 		return in, err
 	}
 	return in, nil
@@ -360,6 +366,9 @@ func (s *Service) SetAppVersion(ctx context.Context, actor, id, version string, 
 		if next, err = validateContainer(*container); err != nil {
 			return nil, err
 		}
+	}
+	if err := validateDiscovery(current.Discovery, current.Name, version, next); err != nil {
+		return nil, err
 	}
 	until := s.now()
 	if deadline != nil {

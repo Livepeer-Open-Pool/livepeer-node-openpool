@@ -252,6 +252,9 @@ MaxBatchEV = %q
 		"default_capacity": 2, "max_capacity": 2,
 		"test":        map[string]any{"method": "GET", "path": "/are-you-there", "expect_status": 200, "expect_contains": []string{"/are-you-there"}, "timeout_ms": 10000},
 		"description": "Answers with what it was asked.",
+		// What the app's runners declare to gateways. The pool fills in the
+		// image and the revision; the $ is nobody's variable.
+		"discovery": `{"deployment_revision":"{{revision}}","note":"costs $5","runtime":{"image":"{{image}}","name":"proxy"}}`,
 	}, &app)
 	pool.call("POST", "/admin/terms", admin, map[string]string{"scope": "global", "body": "Be good."}, nil)
 
@@ -351,7 +354,7 @@ MaxBatchEV = %q
 	// A customer's gateway finds the app the way gateways do: it asks its
 	// signer, which reads the node's /discovery.
 	h.step("a customer finds the app through its signer")
-	var appURL string
+	var appURL, declared string
 	h.eventually("the signer to list the member's runner", time.Minute, func() bool {
 		res, err := http.Get(signerURL + "/discover-orchestrators?app=" + appName)
 		if err != nil {
@@ -360,7 +363,7 @@ MaxBatchEV = %q
 		defer res.Body.Close()
 		var found []struct {
 			Address string
-			Runners []struct{ URL, App string }
+			Runners []struct{ URL, App, Metadata string }
 		}
 		if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&found) != nil {
 			return false
@@ -368,13 +371,17 @@ MaxBatchEV = %q
 		for _, orchestrator := range found {
 			for _, runner := range orchestrator.Runners {
 				if runner.App == appName {
-					appURL = runner.URL
+					appURL, declared = runner.URL, runner.Metadata
 				}
 			}
 		}
 		return appURL != ""
 	})
 	require.Equal(t, nodePublicURL+"/apps/"+runners.Runners[0].RunnerID+"/app", appURL, "the node advertises the member's runner under the id the pool knows it by, at its public address")
+	// What the gateway reads about the runner is what the operator wrote for
+	// the app, with the image the machine runs and the release's revision:
+	// through the compose file, the tunnel, the edge, the node and the signer.
+	require.Regexp(t, `^\{"deployment_revision":"sha256:[0-9a-f]{64}","note":"costs \$5","runtime":\{"image":"`+regexp.QuoteMeta(echoImage)+`","name":"proxy"\}\}$`, declared)
 
 	// The node redeems a winning ticket some forty blocks after it was made,
 	// and a devnet round is only a little longer than that. Two things

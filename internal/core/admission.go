@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -23,6 +24,8 @@ type AdmissionRunner struct {
 	RunnerID string `json:"runner_id"`
 	Tunnel   bool   `json:"tunnel"`
 	Version  string `json:"version"`
+	// Metadata is what the runner declares to gateways.
+	Metadata string `json:"metadata"`
 	Status   string `json:"status"`
 	Mode     string `json:"mode"`
 	App      string `json:"app"`
@@ -78,11 +81,11 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (AdmissionRes
 	}
 
 	app, err := s.appByName(ctx, req.Runner.App)
-	var assignmentID, deployedVersion string
+	var assignmentID, deployedVersion, deployedContainer string
 	var capacity int
 	if err == nil {
-		err = s.db.QueryRowContext(ctx, `SELECT id, capacity, deployed_version FROM assignments WHERE machine_id = ? AND app_id = ? AND status = ?`,
-			machineID, app.ID, AssignmentActive).Scan(&assignmentID, &capacity, &deployedVersion)
+		err = s.db.QueryRowContext(ctx, `SELECT id, capacity, deployed_version, deployed_container FROM assignments WHERE machine_id = ? AND app_id = ? AND status = ?`,
+			machineID, app.ID, AssignmentActive).Scan(&assignmentID, &capacity, &deployedVersion, &deployedContainer)
 	}
 	var notFound *Error
 	if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &notFound) && notFound.Kind == NotFound) {
@@ -104,6 +107,21 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (AdmissionRes
 	}
 	if req.Runner.Capacity > capacity {
 		return deny("capacity %d exceeds this machine's limit of %d for %s", req.Runner.Capacity, capacity, app.Name), nil
+	}
+	// What gateways read about a runner is what the pool told its machine
+	// to declare. A tunnel that declares nothing was started before the app
+	// had a discovery text, or by hand, and gateways that ask for a
+	// declaration pass it by.
+	if req.Runner.Metadata != "" {
+		told, container := deployedVersion, app.Container
+		if told == "" || deployedContainer == "" {
+			told = app.RequiredVersion
+		} else if err := json.Unmarshal([]byte(deployedContainer), &container); err != nil {
+			return AdmissionResponse{}, err
+		}
+		if req.Runner.Metadata != Declaration(app.Discovery, app.Name, told, container) {
+			return deny("%s takes the pool's own metadata for version %s, or none", app.Name, told), nil
+		}
 	}
 
 	// One runner per machine and app: this registration replaces the one the

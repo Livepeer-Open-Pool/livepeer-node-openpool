@@ -62,6 +62,23 @@ func TestGeneratedFileIsWhatAMachineRuns(t *testing.T) {
 	require.NotContains(t, string(data), "opc_", "the file holds no credential")
 }
 
+func TestTheTunnelIsToldWhatToDeclare(t *testing.T) {
+	s := spec()
+	s.Apps[0].Declaration = `{"runner_id":"openpool-chat","note":"$HOME is not a variable"}`
+	data, err := Generate(s)
+	require.NoError(t, err)
+	file, err := Parse(data)
+	require.NoError(t, err)
+	command := file.Services["tunnel-asg_abc"].Command
+	require.Equal(t, []string{"-metadata", `{"runner_id":"openpool-chat","note":"$$HOME is not a variable"}`}, command[len(command)-2:])
+
+	// An app that declares nothing gets the file it always got, so setting
+	// the text of one app restarts no other app's tunnel.
+	plain, err := Generate(spec())
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "-metadata")
+}
+
 func TestGPUCountAndNoGPU(t *testing.T) {
 	s := spec()
 	s.Apps[0].GPUs = 2

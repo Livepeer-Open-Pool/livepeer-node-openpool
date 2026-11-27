@@ -51,7 +51,8 @@ func (s *Server) agentDesired(w http.ResponseWriter, r *http.Request) {
 		c := app.Container
 		spec.Apps = append(spec.Apps, compose.App{
 			ID: app.AssignmentID, CacheID: app.AppID, Name: app.App, Mode: app.Mode, Version: app.Version, Capacity: app.Capacity,
-			Image: c.Image, Command: c.Command, Env: c.Env, Port: c.Port, HealthPath: c.HealthPath,
+			Declaration: app.Declaration,
+			Image:       c.Image, Command: c.Command, Env: c.Env, Port: c.Port, HealthPath: c.HealthPath,
 			GPUs: c.GPUs, NoGPU: c.NoGPU, ShmSize: c.ShmSize, CachePath: c.CachePath,
 		})
 	}

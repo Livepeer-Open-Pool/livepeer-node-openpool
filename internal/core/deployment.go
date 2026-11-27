@@ -18,6 +18,9 @@ type DeployedApp struct {
 	Version      string
 	Capacity     int
 	Container    Container
+	// Declaration is what the app's runner on this machine tells gateways
+	// about itself; empty when the app has no discovery text.
+	Declaration string
 }
 
 // Deployment is everything a machine is told to run.
@@ -76,7 +79,7 @@ func (s *Service) Deployment(ctx context.Context, credential string) (*Deploymen
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, p.id, p.name, p.mode, a.capacity, a.deployed_version, a.deployed_container, p.required_version, p.container
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, p.id, p.name, p.mode, a.capacity, a.deployed_version, a.deployed_container, p.required_version, p.container, p.discovery
 		FROM assignments a JOIN apps p ON p.id = a.app_id WHERE a.machine_id = ? AND a.status != ? ORDER BY a.id`, machineID, AssignmentRemoved)
 	if err != nil {
 		return nil, err
@@ -85,8 +88,8 @@ func (s *Service) Deployment(ctx context.Context, credential string) (*Deploymen
 	deployment := &Deployment{MachineID: machineID, Apps: []DeployedApp{}}
 	for rows.Next() {
 		var app DeployedApp
-		var deployedContainer, currentVersion, currentContainer string
-		if err := rows.Scan(&app.AssignmentID, &app.AppID, &app.App, &app.Mode, &app.Capacity, &app.Version, &deployedContainer, &currentVersion, &currentContainer); err != nil {
+		var deployedContainer, currentVersion, currentContainer, discovery string
+		if err := rows.Scan(&app.AssignmentID, &app.AppID, &app.App, &app.Mode, &app.Capacity, &app.Version, &deployedContainer, &currentVersion, &currentContainer, &discovery); err != nil {
 			return nil, err
 		}
 		if app.Version == "" || deployedContainer == "" {
@@ -95,6 +98,7 @@ func (s *Service) Deployment(ctx context.Context, credential string) (*Deploymen
 		if err := json.Unmarshal([]byte(deployedContainer), &app.Container); err != nil {
 			return nil, err
 		}
+		app.Declaration = Declaration(discovery, app.App, app.Version, app.Container)
 		deployment.Apps = append(deployment.Apps, app)
 	}
 	if err := rows.Err(); err != nil {
