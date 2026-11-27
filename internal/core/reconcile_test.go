@@ -299,3 +299,51 @@ func TestOperatorTestsARunnerOnDemand(t *testing.T) {
 	requireKind(t, err, core.Unavailable, "")
 	requireKind(t, f.svc.Reconcile(f.ctx), core.Unavailable, "")
 }
+
+func TestPausingAnAppStopsItsRunnersAndResumingHandsThemBackToTheTests(t *testing.T) {
+	f := newFixture(t)
+	echo := f.testedApp("echo")
+	boxes := f.fleet(echo, 2)
+	stopped, held := boxes[0].runner, boxes[1].runner
+	require.NoError(t, f.svc.SetRunnerState(f.ctx, operator, held, core.StateActive, "kept for a customer"))
+
+	// The orchestrator lets a registered runner keep its price when its app
+	// leaves the price table, so the pool stops the runners itself.
+	_, err := f.svc.SetAppOffered(f.ctx, operator, echo.ID, false)
+	require.NoError(t, err)
+	require.NoError(t, f.svc.Reconcile(f.ctx))
+	require.Equal(t, core.StateSuspended, f.state(stopped))
+	require.Equal(t, core.StateActive, f.state(held), "a runner the operator holds is left alone")
+	runners, err := f.svc.Runners(f.ctx, boxes[0].member.ID)
+	require.NoError(t, err)
+	require.Equal(t, core.SuspendedByPause, runners[0].SuspendReason)
+
+	// While the app is paused its runners are not tested, and stay stopped.
+	tests := f.prober.Count(stopped)
+	f.pass()
+	f.pass()
+	require.Equal(t, tests, f.prober.Count(stopped))
+	require.Equal(t, core.StateSuspended, f.state(stopped))
+
+	// Resumed, the runner serves again once it has passed its tests, like
+	// any runner the pool stopped.
+	_, err = f.svc.SetAppOffered(f.ctx, operator, echo.ID, true)
+	require.NoError(t, err)
+	f.pass()
+	require.Equal(t, core.StateSuspended, f.state(stopped))
+	f.pass()
+	f.pass()
+	require.Equal(t, core.StateActive, f.state(stopped))
+
+	// One that fails them stays stopped.
+	_, err = f.svc.SetAppOffered(f.ctx, operator, echo.ID, false)
+	require.NoError(t, err)
+	f.pass()
+	_, err = f.svc.SetAppOffered(f.ctx, operator, echo.ID, true)
+	require.NoError(t, err)
+	f.prober.Fail(stopped, "no answer within 5s")
+	f.pass()
+	f.pass()
+	f.pass()
+	require.Equal(t, core.StateSuspended, f.state(stopped))
+}

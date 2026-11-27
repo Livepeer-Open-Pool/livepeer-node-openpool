@@ -22,6 +22,7 @@ const whySuspended: Readonly<Record<string, string>> = {
   version: "It runs a version the pool no longer accepts. Update what the machine runs.",
   draining: "Its app was unassigned. It is finishing the sessions it has and is then removed.",
   upgrade: "Its machine is being moved to a new version. It finishes its sessions first.",
+  paused: "The pool has paused its app. It takes no work until the app is offered again.",
 }
 
 /** The member's runners as the orchestrator sees them, and every test the pool ran against them. */

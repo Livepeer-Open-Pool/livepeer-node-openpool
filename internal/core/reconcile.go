@@ -48,6 +48,7 @@ const (
 	SuspendedByTests   = "tests"    // failed tests in a row; passing them brings it back
 	SuspendedByVersion = "version"  // still on a version whose deadline passed
 	SuspendedByDrain   = "draining" // its assignment ended; removed once its sessions finish
+	SuspendedByPause   = "paused"   // its app is paused; handed back to the tests when it resumes
 )
 
 const (
@@ -90,8 +91,9 @@ func (s *Service) trackedRunners(ctx context.Context) (map[string]*tracked, erro
 }
 
 // Reconcile is one pass of what the pool does with registered runners by
-// itself: it drains runners whose assignment ended, suspends runners left on
-// a version whose deadline passed, tests the rest, promoting those that pass
+// itself: it drains runners whose assignment ended, stops the runners of a
+// paused app, suspends runners left on a version whose deadline passed,
+// tests the rest, promoting those that pass
 // and suspending those that keep failing, and moves machines to their apps'
 // current versions a few at a time. A runner the operator put on
 // hold is tested and otherwise left alone. The service runs it on a timer;
@@ -149,6 +151,25 @@ func (s *Service) Reconcile(ctx context.Context) error {
 					s.log.Warn("draining a runner", "runner_id", r.RunnerID, "err", err)
 				}
 				continue
+			}
+			// The orchestrator lets a registered runner keep its price when
+			// its app leaves the price table, so pausing an app stops its
+			// runners here. One a rollout already stopped stays as it is.
+			if !app.Offered {
+				stopped := r.State == StateSuspended && (t.suspendReason == SuspendedByPause || t.suspendReason == SuspendedByUpgrade)
+				if !stopped {
+					if err := s.suspend(ctx, r.RunnerID, SuspendedByPause, app.Name+" is paused by the pool"); err != nil {
+						s.log.Warn("suspending a runner of a paused app", "runner_id", r.RunnerID, "err", err)
+					}
+				}
+				continue
+			}
+			if t.suspendReason == SuspendedByPause {
+				// Its app is offered again: passing tests bring it back.
+				if _, err := s.db.ExecContext(ctx, `UPDATE runners SET suspend_reason = ?, passes = 0 WHERE runner_id = ?`, SuspendedByTests, r.RunnerID); err != nil {
+					return err
+				}
+				t.suspendReason, t.passes = SuspendedByTests, 0
 			}
 			// Outdated means it runs neither what its machine was told to run
 			// nor a version the app still admits.

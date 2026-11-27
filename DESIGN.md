@@ -232,7 +232,7 @@ A member whose application is approved in two regions is two independent members
 | Capacity | default and maximum concurrent sessions per machine |
 | Test | see [Tests](#tests-promotion-and-suspension) |
 | Discovery text | what each of the app's runners declares to gateways: see [What a runner declares](#what-a-runner-declares) |
-| Offered | pausing an app stops new work and hides it from customers |
+| Offered | pausing an app stops new work and hides it from customers: it is no longer priced, no runner may register for it, and the runners it has are [suspended](#tests-promotion-and-suspension) |
 
 Apps and prices are per region. The admin site can copy an app to another region.
 
@@ -339,6 +339,8 @@ Tests run through the edge's probe: an unpaid session on one named runner, sent 
 A runner is tested when it registers and then on the test interval, while it reports itself ready. Every result is kept for two weeks and shown to the member with its detail, so "why is my runner suspended" has an answer on the page. The operator can also test a runner on demand.
 
 **Holds.** When the operator sets a runner's state by hand, that is a hold: the pool stops promoting, suspending and draining that runner. Lifting the hold hands it back; if it is suspended at that point, three passes bring it back. An app with no test defined is never promoted by the pool: its runners wait on probation for the operator.
+
+**Paused apps.** The orchestrator lets a registered runner keep its price when its app leaves the price table, so the pool stops a paused app's runners itself: each is suspended (reason "paused") and is not tested while the pause lasts. When the app is offered again they go back to the tests, and three passes bring each one back. A runner the operator put on hold is left as it is.
 
 **New versions.** A version of an app is its version string and its container, and the operator changes both in one action. The new version then reaches machines a few at a time, so the app is never without runners: at most a quarter of the machines running it, and always at least one, are being moved at once. Idle machines go first. A machine being moved:
 
